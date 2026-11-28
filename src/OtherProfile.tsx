@@ -856,27 +856,6 @@ export default function OtherProfile({
               {userData.username || 'username'}
             </p>
 
-            {(userData.bubleText || userData.statusText || userData.customStatus || (userData as any).statusText || (userData as any).status) && (
-              <div
-                className="sh-status-pill-badge"
-                style={{
-                  marginTop: 6,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 10px',
-                  borderRadius: 16,
-                  backgroundColor: 'rgba(255, 255, 255, 0.08)',
-                  fontSize: 13,
-                  color: '#dbdee1',
-                  maxWidth: '100%',
-                  wordBreak: 'break-word',
-                }}
-              >
-                {renderStyledContent(String(userData.bubleText || userData.statusText || userData.customStatus || (userData as any).statusText || (userData as any).status).replace(/^\+\s*/, ''))}
-              </div>
-            )}
-
             {userData.pronouns && (
               <p className="sh-pronouns">{String(userData.pronouns)}</p>
             )}

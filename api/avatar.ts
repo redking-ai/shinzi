@@ -316,20 +316,22 @@ export default {
       }
 
       if (!driveRes || !driveRes.ok) {
-        // Fallback: Try public Google CDN URL
+        // Fallback: Try public Google CDN URL (strictly require image content-type, reject HTML login pages)
         try {
           const publicRes = await fetch(
-            `https://lh3.googleusercontent.com/d/${encodeURIComponent(providerFileId)}=s800`
+            `https://lh3.googleusercontent.com/d/${encodeURIComponent(providerFileId)}=s800`,
+            { redirect: "manual" }
           );
-          if (publicRes.ok) {
+          const cType = publicRes.headers.get("content-type") || "";
+          if (publicRes.ok && cType.toLowerCase().startsWith("image/")) {
             const arrayBuffer = await publicRes.arrayBuffer();
             const fullBuffer = Buffer.from(arrayBuffer);
             if (fullBuffer.length > 0) {
-              avatarMemoryCache.set(targetAssetId, { buffer: fullBuffer, mimeType });
+              avatarMemoryCache.set(targetAssetId, { buffer: fullBuffer, mimeType: cType });
               return new Response(new Uint8Array(fullBuffer), {
                 status: 200,
                 headers: {
-                  "Content-Type": publicRes.headers.get("content-type") || mimeType,
+                  "Content-Type": cType,
                   "Content-Length": String(fullBuffer.length),
                   "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
                   "CDN-Cache-Control": "public, s-maxage=604800",
@@ -340,7 +342,13 @@ export default {
           }
         } catch {}
 
-        // Fallback gracefully to default avatar instead of returning broken 404/500 text
+        // Fallback gracefully to default avatar instead of returning broken HTML or 404 text
+        return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+      }
+
+      const driveContentType = driveRes.headers.get("content-type") || "";
+      if (driveContentType && !driveContentType.toLowerCase().startsWith("image/") && !driveContentType.toLowerCase().startsWith("video/") && !driveContentType.toLowerCase().startsWith("application/octet-stream")) {
+        // Drive API returned non-image content (such as error HTML/JSON)
         return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
       }
 
