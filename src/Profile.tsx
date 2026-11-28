@@ -861,12 +861,26 @@ useEffect(() => {
     const loadFriends = async () => {
       try {
         const snap = await getDocs(collection(db, 'users', currentUser.uid, 'friends'));
-        const list: Array<{ id: string; displayName: string; username?: string; photoURL?: string }> = snap.docs.map((d) => ({
-          id: d.id,
-          displayName: d.data().displayName || d.data().username || 'Friend',
-          username: d.data().username || '',
-          photoURL: d.data().photoURL || '',
-        }));
+        const list: Array<{ id: string; displayName: string; username?: string; photoURL?: string }> = snap.docs
+          .filter((d) => d.id !== 'presence' && d.id !== currentUser.uid)
+          .map((d) => {
+            const data = d.data();
+            const uid = d.id;
+            const cachedAvatar =
+              typeof window !== 'undefined'
+                ? localStorage.getItem(`shinzi_avatar_${uid}`)
+                : null;
+            const photoURL =
+              cachedAvatar ||
+              data.photoURL ||
+              getAbsoluteApiUrl(`/api/avatar?uid=${encodeURIComponent(uid)}`);
+            return {
+              id: uid,
+              displayName: data.displayName || data.username || 'Friend',
+              username: data.username || '',
+              photoURL,
+            };
+          });
         setUserFriends(list);
       } catch (err) {
         console.warn('Failed to load user friends for profile:', err);
@@ -1886,20 +1900,7 @@ useEffect(() => {
                   </button>
                 </div>
               </section>
-            ) : (
-              <div className="sh-persona-empty-prompt">
-                <Server size={38} className="sh-persona-empty-icon" />
-                <h4>Choose a server</h4>
-                <p>Select a server above to create or customize your server profile.</p>
-                <button
-                  type="button"
-                  className="sh-button"
-                  onClick={() => setShowServerPicker(true)}
-                >
-                  Select server &gt;
-                </button>
-              </div>
-            )
+            ) : null
           ) : editTab === 'user' ? (
             /* Per-user Profile Edit Form */
             selectedUser ? (
@@ -2021,20 +2022,7 @@ useEffect(() => {
                   </button>
                 </div>
               </section>
-            ) : (
-              <div className="sh-persona-empty-prompt">
-                <MessageCircle size={38} className="sh-persona-empty-icon" />
-                <h4>Choose a user</h4>
-                <p>Select a user above to create or customize your per-user profile.</p>
-                <button
-                  type="button"
-                  className="sh-button"
-                  onClick={() => setShowUserPicker(true)}
-                >
-                  Select user &gt;
-                </button>
-              </div>
-            )
+            ) : null
           ) : (
             /* Main Profile Edit Form */
             <section className="sh-edit-panel">
@@ -2712,13 +2700,15 @@ useEffect(() => {
                     onClick={() => handleSelectUser(u)}
                   >
                     <div className="sh-picker-row-left">
-                      {u.photoURL ? (
-                        <img src={u.photoURL} alt="" className="sh-picker-icon" />
-                      ) : (
-                        <div className="sh-picker-icon-fallback">
-                          {u.displayName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                      <img
+                        src={getAbsoluteApiUrl(u.photoURL) || getAbsoluteApiUrl(`/api/avatar?uid=${encodeURIComponent(u.id)}`)}
+                        alt=""
+                        className="sh-picker-icon"
+                        loading="lazy"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = '/icon-192.png';
+                        }}
+                      />
                       <div className="sh-picker-user-text">
                         <span className="sh-picker-row-name">{u.displayName}</span>
                         {u.username && (

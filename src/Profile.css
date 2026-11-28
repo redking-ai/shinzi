@@ -210,9 +210,9 @@
   width: 100px;
   height: 100px;
   border-radius: 50%;
-  padding: 4px;
-  background: #101018;
-  border: 2px solid #2e2848;
+  padding: 0;
+  background: transparent;
+  border: none;
   flex-shrink: 0;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
 }
@@ -627,7 +627,8 @@
     position: relative !important;
     width: 86px;
     height: 86px;
-    padding: 3px;
+    padding: 0;
+    border: none;
     border-radius: 50%;
   }
 
