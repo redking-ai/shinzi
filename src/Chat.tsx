@@ -1427,7 +1427,60 @@ export default function Chat({ onNavigate }: ChatProps) {
 
   const [chatFilter ] = useState('');
   const [userQuery, setUserQuery] = useState('');
-  const [searchResult, setSearchResult] = useState<Rec | null>(null);
+  const [searchResults, setSearchResults] = useState<Rec[]>([]);
+  const [showRecentSearches, setShowRecentSearches] = useState(false);
+  const [recentUserSearches, setRecentUserSearches] = useState<Array<{
+    id: string;
+    displayName: string;
+    username?: string;
+    photoURL?: string;
+    profileAssetId?: string;
+    displayNameStyle?: any;
+  }>>(() => {
+    try {
+      const saved = localStorage.getItem('shinzi_recent_user_searches');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const saveToRecentSearches = useCallback((u: Rec) => {
+    if (!u || !u.id) return;
+    const cleanUser = {
+      id: u.id,
+      displayName: u.displayName || u.username || 'User',
+      username: (u.username || '').replace(/^@/, ''),
+      photoURL: u.photoURL || '',
+      profileAssetId: u.profileAssetId || '',
+      displayNameStyle: u.displayNameStyle || null,
+    };
+    setRecentUserSearches((prev) => {
+      const filtered = prev.filter((item) => item.id !== cleanUser.id);
+      const next = [cleanUser, ...filtered].slice(0, 20);
+      try {
+        localStorage.setItem('shinzi_recent_user_searches', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const removeFromRecentSearches = useCallback((targetId: string) => {
+    setRecentUserSearches((prev) => {
+      const next = prev.filter((item) => item.id !== targetId);
+      try {
+        localStorage.setItem('shinzi_recent_user_searches', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const clearAllRecentSearches = useCallback(() => {
+    setRecentUserSearches([]);
+    try {
+      localStorage.removeItem('shinzi_recent_user_searches');
+    } catch {}
+  }, []);
   const [searching, setSearching] = useState(false);
   const [sendingRequestId, setSendingRequestId] = useState<string | null>(null);
   const [sentRequestUids, setSentRequestUids] = useState<Set<string>>(() => new Set());
@@ -3798,10 +3851,11 @@ const handleSearchMessage = async (target: Rec) => {
 
   const searchUser = async (explicitQuery?: string, isManual = false) => {
     const raw = typeof explicitQuery === 'string' ? explicitQuery : userQuery;
-    const username = raw.trim().toLowerCase().replace(/^@/, '');
+    const queryStr = raw.trim();
+    const cleanUsername = queryStr.toLowerCase().replace(/^@/, '');
 
-    if (!username) {
-      setSearchResult(null);
+    if (!queryStr) {
+      setSearchResults([]);
       setSearching(false);
       return;
     }
@@ -3809,79 +3863,100 @@ const handleSearchMessage = async (target: Rec) => {
     setSearching(true);
 
     try {
-      const usernameSnap = await getDoc(doc(db, 'usernames', username));
+      const resultsMap = new Map<string, Rec>();
 
-      if (!usernameSnap.exists()) {
-        setSearchResult(null);
-        if (isManual) {
-          notify('Not found', 'No user was found with that username.');
+      // 1. Check local friends list first
+      friends.forEach((f) => {
+        const dName = (f.displayName || '').toLowerCase();
+        const uName = (f.username || f.handle || '').toLowerCase().replace(/^@/, '');
+        if (dName.includes(queryStr.toLowerCase()) || (cleanUsername && uName.includes(cleanUsername))) {
+          resultsMap.set(f.id, f);
         }
-        return;
-      }
-
-      const targetUid: string | undefined = usernameSnap.data()?.uid;
-
-      if (!targetUid) {
-        setSearchResult(null);
-        return;
-      }
-
-      if (targetUid === uid) {
-        setSearchResult({ ...(profile || {}), id: targetUid });
-        return;
-      }
-
-      const userSnap = await getDoc(doc(db, 'users', targetUid));
-
-      if (!userSnap.exists()) {
-        setSearchResult(null);
-        if (isManual) {
-          notify('Not found', 'That user profile could not be loaded.');
-        }
-        return;
-      }
-
-      const data = userSnap.data() || {};
-      const finalPhotoURL = data.photoURL || data.photoUrl || data.avatarUrl || null;
-      const finalProfileAssetId = data.profileAssetId || null;
-
-      if (!finalPhotoURL && !finalProfileAssetId) {
-        avatarMemoryCache.delete(userSnap.id);
-        try {
-          localStorage.removeItem(`shinzi_avatar_${userSnap.id}`);
-        } catch {}
-      }
-
-      setSearchResult({
-        id: userSnap.id,
-        ...data,
-        photoURL: finalPhotoURL,
-        profileAssetId: finalProfileAssetId,
       });
 
-      if (data.displayNameStyle) {
-        setUserLiveProfiles((prev) => ({
-          ...prev,
-          [userSnap.id]: {
-            ...(prev[userSnap.id] || {}),
-            ...data,
-          },
-        }));
+      // 2. Check usernames collection for exact username match
+      if (cleanUsername) {
+        try {
+          const usernameSnap = await getDoc(doc(db, 'usernames', cleanUsername));
+          if (usernameSnap.exists()) {
+            const targetUid = usernameSnap.data()?.uid;
+            if (targetUid && !resultsMap.has(targetUid)) {
+              const uSnap = await getDoc(doc(db, 'users', targetUid));
+              if (uSnap.exists()) {
+                resultsMap.set(targetUid, { id: uSnap.id, ...uSnap.data() });
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('Username exact lookup error:', e);
+        }
       }
 
-      if (uid && targetUid) {
+      // 3. Search users collection by username prefix
+      if (cleanUsername) {
         try {
-          const reqSnap = await getDoc(doc(db, 'friendRequests', `${uid}_${targetUid}`));
-          if (reqSnap.exists() && reqSnap.data()?.status === 'pending') {
-            setSentRequestUids((prev) => new Set(prev).add(targetUid));
-          } else {
-            setSentRequestUids((prev) => {
-              const next = new Set(prev);
-              next.delete(targetUid);
-              return next;
-            });
+          const uQuery = query(
+            collection(db, 'users'),
+            where('username', '>=', cleanUsername),
+            where('username', '<=', cleanUsername + '\uf8ff'),
+            limit(25)
+          );
+          const uSnaps = await getDocs(uQuery);
+          uSnaps.forEach((d) => {
+            if (!resultsMap.has(d.id)) {
+              resultsMap.set(d.id, { id: d.id, ...d.data() });
+            }
+          });
+        } catch (e) {
+          console.warn('Users username query error:', e);
+        }
+      }
+
+      // 4. Search users collection by displayName prefix
+      try {
+        const dQuery = query(
+          collection(db, 'users'),
+          where('displayName', '>=', queryStr),
+          where('displayName', '<=', queryStr + '\uf8ff'),
+          limit(25)
+        );
+        const dSnaps = await getDocs(dQuery);
+        dSnaps.forEach((d) => {
+          if (!resultsMap.has(d.id)) {
+            resultsMap.set(d.id, { id: d.id, ...d.data() });
           }
-        } catch {}
+        });
+      } catch (e) {
+        console.warn('Users displayName query error:', e);
+      }
+
+      const results: Rec[] = Array.from(resultsMap.values()).map((u: Rec) => {
+        const finalPhotoURL = u.photoURL || u.photoUrl || u.avatarUrl || null;
+        const finalProfileAssetId = u.profileAssetId || null;
+        return {
+          ...u,
+          photoURL: finalPhotoURL,
+          profileAssetId: finalProfileAssetId,
+        };
+      });
+
+      // Update userLiveProfiles for any custom displayNameStyle
+      results.forEach((u: Rec) => {
+        if (u.displayNameStyle) {
+          setUserLiveProfiles((prev) => ({
+            ...prev,
+            [u.id]: {
+              ...(prev[u.id] || {}),
+              ...u,
+            },
+          }));
+        }
+      });
+
+      setSearchResults(results);
+
+      if (results.length === 0 && isManual) {
+        notify('Not found', 'No user was found with that name or username.');
       }
     } catch (error) {
       console.error('User search error:', error);
@@ -3894,16 +3969,16 @@ const handleSearchMessage = async (target: Rec) => {
   };
 
   useEffect(() => {
-    const trimmed = userQuery.trim().toLowerCase().replace(/^@/, '');
+    const trimmed = userQuery.trim();
     if (!trimmed) {
-      setSearchResult(null);
+      setSearchResults([]);
       setSearching(false);
       return;
     }
 
     const timer = setTimeout(() => {
       void searchUser(trimmed, false);
-    }, 450);
+    }, 300);
 
     return () => clearTimeout(timer);
   }, [userQuery]);
@@ -6160,164 +6235,365 @@ const handleSearchMessage = async (target: Rec) => {
     );
   };
 
-  const renderSearch = () => (
-    <>
-      <header className="shc-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <button
-            type="button"
-            className="shc-icon-btn"
-            onClick={() => setScreen('main')}
-            aria-label="Back to chats"
-          >
-            <ArrowLeft size={23} />
-          </button>
-          <h1>Search</h1>
-        </div>
-      </header>
+  const renderSearch = () => {
+    const isSearching = Boolean(userQuery.trim());
 
-      <div className="shc-list shc-padded">
-        <div className="shc-searchbox shc-searchbox-big">
-          {searching ? (
-            <span className="shc-spinner shc-spinner-sm" aria-hidden="true" />
-          ) : (
-            <Search size={20} aria-hidden="true" />
-          )}
-          <input
-            placeholder="Username"
-            value={userQuery}
-            onChange={(e) => {
-              const val = e.target.value;
-              setUserQuery(val);
-              if (!val.trim()) {
-                setSearchResult(null);
-                setSearching(false);
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void searchUser(undefined, true);
-            }}
-            autoCapitalize="none"
-            autoCorrect="off"
-            enterKeyHint="search"
-          />
-        </div>
+    // Sort and group friends alphabetically for default view
+    const sortedFriends = [...friends].sort((a, b) => {
+      const nameA = (a.displayName || a.username || '').toLowerCase();
+      const nameB = (b.displayName || b.username || '').toLowerCase();
+      return nameA.localeCompare(nameB);
+    });
 
-        {searchResult ? (
-          <div className="shc-request shc-result">
+    const alphabetGroups: Record<string, Rec[]> = {};
+    sortedFriends.forEach((f) => {
+      const firstChar = (f.displayName || f.username || '#').trim().charAt(0).toUpperCase();
+      const letter = /[A-Z]/.test(firstChar) ? firstChar : '#';
+      if (!alphabetGroups[letter]) alphabetGroups[letter] = [];
+      alphabetGroups[letter].push(f);
+    });
+    const sortedLetters = Object.keys(alphabetGroups).sort((a, b) => {
+      if (a === '#') return 1;
+      if (b === '#') return -1;
+      return a.localeCompare(b);
+    });
+
+    return (
+      <div className="shc-search-screen">
+        <header className="shc-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <button
               type="button"
-              className="shc-search-profile-trigger"
-              onClick={() => openUserProfile(searchResult.id)}
-              aria-label={`Open ${searchResult.displayName || searchResult.username || 'user'}'s profile`}
+              className="shc-icon-btn"
+              onClick={() => {
+                setUserQuery('');
+                setShowRecentSearches(false);
+                setScreen('main');
+              }}
+              aria-label="Back to chats"
             >
-              <UserAvatar
-                key={searchResult.id}
-                uid={searchResult.id}
-                name={searchResult.displayName || searchResult.username}
-                photoURL={searchResult.photoURL}
-                profileAssetId={searchResult.profileAssetId}
-                size="md"
-              />
-
-              <span className="shc-person-info">
-                <strong>
-                  {renderStyledDisplayName(
-                    cleanRawText(searchResult.displayName || searchResult.username || 'User'),
-                    searchResult.id === uid
-                      ? profile?.displayNameStyle
-                      : (searchResult.displayNameStyle || userLiveProfiles[searchResult.id]?.displayNameStyle)
-                  )}
-                </strong>
-                {(() => {
-                  const statusText = (
-                    (searchResult.id === uid ? profile?.bubleText : searchResult.bubleText) ||
-                    (searchResult.id === uid ? profile?.statusText : searchResult.statusText) ||
-                    ''
-                  ).trim();
-
-                  return statusText ? (
-                    <span className="shc-person-status-bubble" title={statusText}>
-                      {statusText}
-                    </span>
-                  ) : null;
-                })()}
-              </span>
+              <ArrowLeft size={23} />
             </button>
-
-            {searchResult.id !== uid && (() => {
-              const isFriend = friends.some((f) => f.id === searchResult.id || f.uid === searchResult.id);
-              const isPending = sentRequestUids.has(searchResult.id);
-
-              return (
-                <>
-                  {!isFriend && (
-                    <button
-                      type="button"
-                      className="shc-circle"
-                      onClick={() => void sendRequest('friendRequests', searchResult)}
-                      disabled={sendingRequestId === searchResult.id || isPending}
-                      title={isPending ? 'Request sent' : 'Add friend'}
-                      aria-label={isPending ? 'Request sent' : 'Add friend'}
-                    >
-                      {sendingRequestId === searchResult.id ? (
-                        <span className="shc-spinner shc-spinner-sm" />
-                      ) : isPending ? (
-                        <Check size={19} />
-                      ) : (
-                        <UserPlus size={19} />
-                      )}
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    className="shc-circle"
-                    onClick={() => {
-                      setSelected({
-                        id: directId(uid!, searchResult.id),
-                        type: 'direct',
-                        memberIds: [uid!, searchResult.id],
-                        memberProfiles: {
-                          [uid!]: {
-                            displayName: profile?.displayName || profile?.username || 'User',
-                            username: profile?.username || '',
-                          },
-                          [searchResult.id]: {
-                            displayName: searchResult.displayName || searchResult.username || 'User',
-                            username: searchResult.username || '',
-                          },
-                        },
-                      });
-                      startCallUI('voice');
-                    }}
-                    aria-label="Call"
-                  >
-                    <Phone size={19} />
-                  </button>
-
-                  <button
-                    type="button"
-                    className="shc-circle"
-                    onClick={() => void handleSearchMessage(searchResult)}
-                    aria-label="Message"
-                  >
-                    <MessageCircle size={19} />
-                  </button>
-                </>
-              );
-            })()}
+            <h1>Search</h1>
           </div>
-        ) : (
-          <EmptyState
-            icon={<Search size={44} />}
-            title="Find someone"
-            text="Search using their exact Shinzi username."
-          />
-        )}
+        </header>
+
+        <div className="shc-search-bar-wrap">
+          <div className="shc-searchbox shc-searchbox-big shc-search-dc-box">
+            {searching ? (
+              <span className="shc-spinner shc-spinner-sm" aria-hidden="true" />
+            ) : (
+              <Search size={20} aria-hidden="true" />
+            )}
+            <input
+              placeholder="Search in DMs"
+              value={userQuery}
+              onChange={(e) => {
+                const val = e.target.value;
+                setUserQuery(val);
+                if (val.trim()) {
+                  setShowRecentSearches(false);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void searchUser(undefined, true);
+              }}
+              autoCapitalize="none"
+              autoCorrect="off"
+              enterKeyHint="search"
+            />
+            {isSearching ? (
+              <button
+                type="button"
+                className="shc-search-clear-btn"
+                onClick={() => {
+                  setUserQuery('');
+                  setSearchResults([]);
+                }}
+                aria-label="Clear search"
+              >
+                <X size={18} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`shc-search-clock-btn ${showRecentSearches ? 'active' : ''}`}
+                onClick={() => setShowRecentSearches((prev) => !prev)}
+                aria-label="Recent searches"
+              >
+                <Clock size={18} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Search Tab Row: Single grid Users / Recent */}
+        <div className="shc-search-tab-row">
+          {isSearching ? (
+            <div className="shc-search-tab-pill active">
+              Users ({searchResults.length})
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`shc-search-tab-pill ${!showRecentSearches ? 'active' : ''}`}
+                onClick={() => setShowRecentSearches(false)}
+              >
+                Users
+              </button>
+              <button
+                type="button"
+                className={`shc-search-tab-pill ${showRecentSearches ? 'active' : ''}`}
+                onClick={() => setShowRecentSearches(true)}
+              >
+                Recent
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="shc-list shc-padded shc-search-content">
+          {!isSearching && showRecentSearches ? (
+            /* Recent searches view */
+            <div className="shc-recent-searches-container">
+              <div className="shc-recent-header-row">
+                <span className="shc-recent-header-title">SEARCH HISTORY</span>
+                {recentUserSearches.length > 0 && (
+                  <button
+                    type="button"
+                    className="shc-recent-clear-all"
+                    onClick={clearAllRecentSearches}
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+              {recentUserSearches.length === 0 ? (
+                <EmptyState
+                  icon={<Clock size={40} />}
+                  title="No recent searches"
+                  text="Searched and opened profiles will appear here."
+                />
+              ) : (
+                <div className="shc-recent-list">
+                  {recentUserSearches.map((item) => (
+                    <div key={item.id} className="shc-search-user-row">
+                      <button
+                        type="button"
+                        className="shc-search-profile-trigger"
+                        onClick={() => {
+                          saveToRecentSearches(item);
+                          openUserProfile(item.id);
+                        }}
+                      >
+                        <UserAvatar
+                          uid={item.id}
+                          name={item.displayName || item.username}
+                          photoURL={item.photoURL}
+                          profileAssetId={item.profileAssetId}
+                          size="md"
+                        />
+                        <span className="shc-person-info">
+                          <strong>
+                            {renderStyledDisplayName(
+                              cleanRawText(item.displayName || item.username || 'User'),
+                              item.displayNameStyle
+                            )}
+                          </strong>
+                          {item.username && (
+                            <span className="shc-person-username">
+                              {item.username.replace(/^@/, '')}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="shc-recent-remove-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeFromRecentSearches(item.id);
+                        }}
+                        aria-label="Remove from recent searches"
+                      >
+                        <X size={18} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : !isSearching && !showRecentSearches ? (
+            /* Alphabetical friends list */
+            <div className="shc-alphabet-friends-list">
+              {sortedFriends.length === 0 ? (
+                <EmptyState
+                  icon={<UserPlus size={44} />}
+                  title="No friends yet"
+                  text="Find friends using their Shinzi username or search above."
+                />
+              ) : (
+                sortedLetters.map((letter) => (
+                  <div key={letter} className="shc-letter-group">
+                    <div className="shc-letter-header">{letter}</div>
+                    {alphabetGroups[letter].map((friend) => (
+                      <div key={friend.id} className="shc-search-user-row">
+                        <button
+                          type="button"
+                          className="shc-search-profile-trigger"
+                          onClick={() => {
+                            saveToRecentSearches(friend);
+                            openUserProfile(friend.id);
+                          }}
+                        >
+                          <UserAvatar
+                            uid={friend.id}
+                            name={friend.displayName || friend.username}
+                            photoURL={friend.photoURL}
+                            profileAssetId={friend.profileAssetId}
+                            size="md"
+                          />
+                          <span className="shc-person-info">
+                            <strong>
+                              {renderStyledDisplayName(
+                                cleanRawText(friend.displayName || friend.username || 'User'),
+                                friend.displayNameStyle || userLiveProfiles[friend.id]?.displayNameStyle
+                              )}
+                            </strong>
+                            {(friend.username || friend.handle) && (
+                              <span className="shc-person-username">
+                                {(friend.username || friend.handle || '').replace(/^@/, '')}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            /* Active search results */
+            <div className="shc-search-results-list">
+              {searchResults.length === 0 && !searching ? (
+                <EmptyState
+                  icon={<Search size={44} />}
+                  title="No users found"
+                  text={`No user found matching "${userQuery}"`}
+                />
+              ) : (
+                searchResults.map((user) => {
+                  const isFriend = friends.some((f) => f.id === user.id || f.uid === user.id);
+                  const isPending = sentRequestUids.has(user.id);
+                  const isSelf = user.id === uid;
+
+                  return (
+                    <div key={user.id} className="shc-search-user-row">
+                      <button
+                        type="button"
+                        className="shc-search-profile-trigger"
+                        onClick={() => {
+                          saveToRecentSearches(user);
+                          openUserProfile(user.id);
+                        }}
+                      >
+                        <UserAvatar
+                          uid={user.id}
+                          name={user.displayName || user.username}
+                          photoURL={user.photoURL}
+                          profileAssetId={user.profileAssetId}
+                          size="md"
+                        />
+                        <span className="shc-person-info">
+                          <strong>
+                            {renderStyledDisplayName(
+                              cleanRawText(user.displayName || user.username || 'User'),
+                              isSelf
+                                ? profile?.displayNameStyle
+                                : (user.displayNameStyle || userLiveProfiles[user.id]?.displayNameStyle)
+                            )}
+                          </strong>
+                          {user.username && (
+                            <span className="shc-person-username">
+                              {user.username.replace(/^@/, '')}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+
+                      {!isSelf && (
+                        <div className="shc-search-user-actions">
+                          {!isFriend && (
+                            <button
+                              type="button"
+                              className="shc-circle"
+                              onClick={() => void sendRequest('friendRequests', user)}
+                              disabled={sendingRequestId === user.id || isPending}
+                              title={isPending ? 'Request sent' : 'Add friend'}
+                              aria-label={isPending ? 'Request sent' : 'Add friend'}
+                            >
+                              {sendingRequestId === user.id ? (
+                                <span className="shc-spinner shc-spinner-sm" />
+                              ) : isPending ? (
+                                <Check size={19} />
+                              ) : (
+                                <UserPlus size={19} />
+                              )}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            className="shc-circle"
+                            onClick={() => {
+                              saveToRecentSearches(user);
+                              setSelected({
+                                id: directId(uid!, user.id),
+                                type: 'direct',
+                                memberIds: [uid!, user.id],
+                                memberProfiles: {
+                                  [uid!]: {
+                                    displayName: profile?.displayName || profile?.username || 'User',
+                                    username: profile?.username || '',
+                                  },
+                                  [user.id]: {
+                                    displayName: user.displayName || user.username || 'User',
+                                    username: user.username || '',
+                                  },
+                                },
+                              });
+                              startCallUI('voice');
+                            }}
+                            aria-label="Call"
+                          >
+                            <Phone size={19} />
+                          </button>
+
+                          <button
+                            type="button"
+                            className="shc-circle"
+                            onClick={() => {
+                              saveToRecentSearches(user);
+                              void handleSearchMessage(user);
+                            }}
+                            aria-label="Message"
+                          >
+                            <MessageCircle size={19} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
       </div>
-    </>
-  );
+    );
+  };
 
   const renderConversation = () => {
     const isGroup = selectedConversation?.type === 'group';

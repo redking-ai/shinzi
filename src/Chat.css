@@ -4474,3 +4474,200 @@ button {
 .shc-dialog-unblock-btn:active {
   transform: scale(0.98);
 }
+
+/* Discord-Style Search Overhaul */
+.shc-search-screen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--surface, #1e1f22);
+}
+
+.shc-search-bar-wrap {
+  padding: 8px 16px 4px 16px;
+}
+
+.shc-search-dc-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #111214;
+  border-radius: 8px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.shc-search-dc-box input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #f2f3f5;
+  font-size: 15px;
+}
+
+.shc-search-clock-btn,
+.shc-search-clear-btn {
+  background: transparent;
+  border: none;
+  color: #949ba4;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 50%;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.shc-search-clock-btn:hover,
+.shc-search-clear-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.shc-search-clock-btn.active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.shc-search-tab-row {
+  display: flex;
+  gap: 8px;
+  padding: 6px 16px 10px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.shc-search-tab-pill {
+  background: transparent;
+  border: none;
+  color: #949ba4;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 20px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.shc-search-tab-pill:hover {
+  color: #dbdee1;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.shc-search-tab-pill.active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.shc-search-content {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.shc-recent-searches-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.shc-recent-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 4px 8px 4px;
+  margin-bottom: 4px;
+}
+
+.shc-recent-header-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #949ba4;
+  letter-spacing: 0.5px;
+}
+
+.shc-recent-clear-all {
+  background: transparent;
+  border: none;
+  color: #00a8fc;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.shc-recent-clear-all:hover {
+  text-decoration: underline;
+}
+
+.shc-search-user-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 8px;
+  transition: background 0.15s ease;
+}
+
+.shc-search-user-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.shc-search-user-row .shc-search-profile-trigger {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  flex: 1;
+  cursor: pointer;
+  min-width: 0;
+  padding: 0;
+}
+
+.shc-person-username {
+  font-size: 12.5px;
+  color: #949ba4;
+  display: block;
+  margin-top: 2px;
+  font-weight: 500;
+}
+
+.shc-recent-remove-btn {
+  background: transparent;
+  border: none;
+  color: #949ba4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.shc-recent-remove-btn:hover {
+  color: #f2f3f5;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.shc-letter-group {
+  margin-bottom: 12px;
+}
+
+.shc-letter-header {
+  font-size: 12px;
+  font-weight: 700;
+  color: #949ba4;
+  padding: 6px 4px;
+  text-transform: uppercase;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  margin-bottom: 4px;
+}
+
+.shc-search-user-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

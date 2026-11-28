@@ -1703,12 +1703,6 @@ export default function Servers({
     setShowCreateTag(false);
     setNewTagName('');
     setNewTagColor('#5865F2');
-
-    try {
-      await updateDoc(doc(db, 'servers', activeServer.id), { tags: updatedTags });
-    } catch (err) {
-      console.warn('Failed to save tag to Firestore:', err);
-    }
   };
 
   const handleSaveTag = async () => {
@@ -1726,12 +1720,6 @@ export default function Servers({
     const updatedServer = { ...activeServer, tags: updatedTags };
     setActiveServer(updatedServer);
     setEditingTag(null);
-
-    try {
-      await updateDoc(doc(db, 'servers', activeServer.id), { tags: updatedTags });
-    } catch (err) {
-      console.warn('Failed to update tag in Firestore:', err);
-    }
   };
 
   const handleDeleteTag = async (tagId: string) => {
@@ -1744,12 +1732,6 @@ export default function Servers({
     const updatedServer = { ...activeServer, tags: updatedTags };
     setActiveServer(updatedServer);
     setEditingTag(null);
-
-    try {
-      await updateDoc(doc(db, 'servers', activeServer.id), { tags: updatedTags });
-    } catch (err) {
-      console.warn('Failed to delete tag in Firestore:', err);
-    }
   };
 
   // Sync overview state when active server changes
@@ -1849,22 +1831,23 @@ export default function Servers({
       setOverviewDescription(baseline.description || '');
       setOverviewBannerUrl(baseline.bannerUrl || '');
       setOverviewIconUrl(baseline.iconUrl || '');
+    } else {
+      try {
+        const snap = await getDoc(doc(db, 'servers', activeServer.id));
+        if (snap.exists()) {
+          const sData = { id: snap.id, ...(snap.data() as any) } as ServerData;
+          committedServerBaselineRef.current = JSON.parse(JSON.stringify(sData));
+          setActiveServer(sData);
+          setOverviewName(sData.name || '');
+          setOverviewDescription(sData.description || '');
+          setOverviewBannerUrl(sData.bannerUrl || '');
+          setOverviewIconUrl(sData.iconUrl || '');
+        }
+      } catch {}
     }
     setPendingCommitChanges([]);
     setEditingCategory(null);
     setEditingChannel(null);
-    try {
-      const snap = await getDoc(doc(db, 'servers', activeServer.id));
-      if (snap.exists()) {
-        const sData = { id: snap.id, ...(snap.data() as any) } as ServerData;
-        committedServerBaselineRef.current = JSON.parse(JSON.stringify(sData));
-        setActiveServer(sData);
-        setOverviewName(sData.name || '');
-        setOverviewDescription(sData.description || '');
-        setOverviewBannerUrl(sData.bannerUrl || '');
-        setOverviewIconUrl(sData.iconUrl || '');
-      }
-    } catch {}
   };
 
   const handleOverviewBannerChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -3080,15 +3063,6 @@ export default function Servers({
               onClick={() => alert('All channels marked as read')}
             >
               <span>Mark all channels as Read</span>
-              <ChevronRight size={18} color="#636b75" />
-            </button>
-
-            <button
-              type="button"
-              className="sh-server-menu-item"
-              onClick={() => alert('Channels, Category and Tags')}
-            >
-              <span>Channels, Category and Tags</span>
               <ChevronRight size={18} color="#636b75" />
             </button>
 
@@ -4384,7 +4358,7 @@ export default function Servers({
           return (
             <div className="sh-chat-search-empty">
               <MessageCircle size={40} color="#636b75" />
-              <p>{q ? `No messages found matching "${q}"` : 'No mentioned messages yet'}</p>
+              <p>{q ? `No messages found matching "${q}"` : 'Search any message'}</p>
             </div>
           );
         }

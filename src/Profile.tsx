@@ -1,21 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  collection,
   doc,
   getDoc,
+  getDocs,
+  query,
   serverTimestamp,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import {
   ArrowLeft,
   Bell,
+  Check,
   ChevronRight,
   MessageCircle,
   Pencil,
   Plus,
+  Search,
   Server,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { auth, db } from './firebaseConfig';
 import { useDriveStore, type DriveFolderType } from './driveStore';
@@ -317,6 +324,52 @@ useEffect(() => {
   const [colorPickerTarget, setColorPickerTarget] = useState<'primary' | 'secondary' | 'accent' | null>(null);
   const [extractingTheme, setExtractingTheme] = useState(false);
   const [showDisplayNameStyleModal, setShowDisplayNameStyleModal] = useState(false);
+
+  // Profile Edit Tabs: Profile | Per-server Profile | Per-user Profile
+  type EditProfileTab = 'profile' | 'server' | 'user';
+  const [editTab, setEditTab] = useState<EditProfileTab>('profile');
+
+  // Per-Server Profile state
+  const [userServers, setUserServers] = useState<Array<{ id: string; name: string; iconUrl?: string }>>([]);
+  const [selectedServer, setSelectedServer] = useState<{ id: string; name: string; iconUrl?: string } | null>(null);
+  const [showServerPicker, setShowServerPicker] = useState(false);
+  const [serverPickerSearch, setServerPickerSearch] = useState('');
+  const [serverEditForm, setServerEditForm] = useState<{
+    nickname: string;
+    bio: string;
+    photoURL: string;
+    profileAssetId?: string;
+    bannerURL: string;
+    bannerAssetId?: string;
+    themeColors?: ProfileThemeColors;
+  }>({
+    nickname: '',
+    bio: '',
+    photoURL: '',
+    bannerURL: '',
+    themeColors: DEFAULT_THEME_COLORS,
+  });
+
+  // Per-User Profile state
+  const [userFriends, setUserFriends] = useState<Array<{ id: string; displayName: string; username?: string; photoURL?: string }>>([]);
+  const [selectedUser, setSelectedUser] = useState<{ id: string; displayName: string; username?: string; photoURL?: string } | null>(null);
+  const [showUserPicker, setShowUserPicker] = useState(false);
+  const [userPickerSearch, setUserPickerSearch] = useState('');
+  const [userEditForm, setUserEditForm] = useState<{
+    nickname: string;
+    bio: string;
+    photoURL: string;
+    profileAssetId?: string;
+    bannerURL: string;
+    bannerAssetId?: string;
+    themeColors?: ProfileThemeColors;
+  }>({
+    nickname: '',
+    bio: '',
+    photoURL: '',
+    bannerURL: '',
+    themeColors: DEFAULT_THEME_COLORS,
+  });
 
   const [editForm, setEditForm] = useState<{
     displayName: string;
@@ -620,13 +673,23 @@ useEffect(() => {
   const handleSurpriseMe = async () => {
     setExtractingTheme(true);
     try {
-      // Prioritize banner if present for wider color spectrum, fallback to avatar
-      const imgUri = bannerImageUri || profileImageUri || userData?.bannerUrl || userData?.photoURL;
+      const imgUri =
+        editTab === 'server' && selectedServer
+          ? serverEditForm.bannerURL || serverEditForm.photoURL || bannerImageUri || profileImageUri
+          : editTab === 'user' && selectedUser
+            ? userEditForm.bannerURL || userEditForm.photoURL || bannerImageUri || profileImageUri
+            : bannerImageUri || profileImageUri || userData?.bannerUrl || userData?.photoURL;
       const extracted = await extractMaterialYouTheme(imgUri);
-      setEditForm((prev) => ({
-        ...prev,
-        themeColors: extracted,
-      }));
+      if (editTab === 'server') {
+        setServerEditForm((prev) => ({ ...prev, themeColors: extracted }));
+      } else if (editTab === 'user') {
+        setUserEditForm((prev) => ({ ...prev, themeColors: extracted }));
+      } else {
+        setEditForm((prev) => ({
+          ...prev,
+          themeColors: extracted,
+        }));
+      }
     } catch (e) {
       console.error('[PROFILE] Material You theme extraction error:', e);
     } finally {
@@ -638,7 +701,12 @@ useEffect(() => {
     if (userData) {
       resetEditForm(userData);
     }
-
+    if (selectedServer) {
+      handleSelectServer(selectedServer);
+    }
+    if (selectedUser) {
+      handleSelectUser(selectedUser);
+    }
     setIsEditing(false);
     setError('');
   };
@@ -752,6 +820,250 @@ useEffect(() => {
       setSaving(false);
     }
   };
+
+  // Load user servers and friends for Per-Server & Per-User profiles
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+
+    const loadServers = async () => {
+      try {
+        const qMemberServers = query(
+          collection(db, 'servers'),
+          where('memberIds', 'array-contains', currentUser.uid)
+        );
+        const snap = await getDocs(qMemberServers);
+        const list: Array<{ id: string; name: string; iconUrl?: string }> = snap.docs.map((d) => ({
+          id: d.id,
+          name: d.data().name || 'Server',
+          iconUrl: d.data().iconUrl || '',
+        }));
+
+        try {
+          const qCreated = query(collection(db, 'servers'), where('ownerId', '==', currentUser.uid));
+          const snapCreated = await getDocs(qCreated);
+          snapCreated.docs.forEach((docSnap) => {
+            if (!list.some((s) => s.id === docSnap.id)) {
+              list.push({
+                id: docSnap.id,
+                name: docSnap.data().name || 'Server',
+                iconUrl: docSnap.data().iconUrl || '',
+              });
+            }
+          });
+        } catch {}
+
+        setUserServers(list);
+      } catch (err) {
+        console.warn('Failed to load user servers for profile:', err);
+      }
+    };
+
+    const loadFriends = async () => {
+      try {
+        const snap = await getDocs(collection(db, 'users', currentUser.uid, 'friends'));
+        const list: Array<{ id: string; displayName: string; username?: string; photoURL?: string }> = snap.docs.map((d) => ({
+          id: d.id,
+          displayName: d.data().displayName || d.data().username || 'Friend',
+          username: d.data().username || '',
+          photoURL: d.data().photoURL || '',
+        }));
+        setUserFriends(list);
+      } catch (err) {
+        console.warn('Failed to load user friends for profile:', err);
+      }
+    };
+
+    void loadServers();
+    void loadFriends();
+  }, [currentUser?.uid]);
+
+  const filteredServers = useMemo(() => {
+    const q = serverPickerSearch.trim().toLowerCase();
+    if (!q) return userServers;
+    return userServers.filter((s) => s.name.toLowerCase().includes(q));
+  }, [userServers, serverPickerSearch]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userPickerSearch.trim().toLowerCase();
+    if (!q) return userFriends;
+    return userFriends.filter(
+      (u) =>
+        u.displayName.toLowerCase().includes(q) ||
+        (u.username && u.username.toLowerCase().includes(q))
+    );
+  }, [userFriends, userPickerSearch]);
+
+  const handleSelectServer = (srv: { id: string; name: string; iconUrl?: string }) => {
+    setSelectedServer(srv);
+    setShowServerPicker(false);
+    let persona = null;
+    try {
+      const cached = localStorage.getItem(`shinzi_sp_${currentUser?.uid}_${srv.id}`);
+      if (cached) persona = JSON.parse(cached);
+    } catch {}
+    if (!persona && userData?.serverProfiles?.[srv.id]) {
+      persona = userData.serverProfiles[srv.id];
+    }
+    if (persona) {
+      setServerEditForm({
+        nickname: persona.nickname || persona.displayName || '',
+        bio: persona.bio || '',
+        photoURL: persona.photoURL || '',
+        profileAssetId: persona.profileAssetId || '',
+        bannerURL: persona.bannerURL || '',
+        bannerAssetId: persona.bannerAssetId || '',
+        themeColors: persona.themeColors || DEFAULT_THEME_COLORS,
+      });
+    } else {
+      setServerEditForm({
+        nickname: String(userData?.displayName || ''),
+        bio: String(userData?.bio || ''),
+        photoURL: profileImageUri || String(userData?.photoURL || ''),
+        profileAssetId: userData?.profileAssetId || '',
+        bannerURL: bannerImageUri || String(userData?.bannerUrl || ''),
+        bannerAssetId: userData?.bannerAssetId || '',
+        themeColors: (userData?.themeColors as ProfileThemeColors) || DEFAULT_THEME_COLORS,
+      });
+    }
+  };
+
+  const handleSelectUser = (u: { id: string; displayName: string; username?: string; photoURL?: string }) => {
+    setSelectedUser(u);
+    setShowUserPicker(false);
+    let persona = null;
+    try {
+      const cached = localStorage.getItem(`shinzi_up_${currentUser?.uid}_${u.id}`);
+      if (cached) persona = JSON.parse(cached);
+    } catch {}
+    if (!persona && userData?.userProfiles?.[u.id]) {
+      persona = userData.userProfiles[u.id];
+    }
+    if (persona) {
+      setUserEditForm({
+        nickname: persona.nickname || persona.displayName || '',
+        bio: persona.bio || '',
+        photoURL: persona.photoURL || '',
+        profileAssetId: persona.profileAssetId || '',
+        bannerURL: persona.bannerURL || '',
+        bannerAssetId: persona.bannerAssetId || '',
+        themeColors: persona.themeColors || DEFAULT_THEME_COLORS,
+      });
+    } else {
+      setUserEditForm({
+        nickname: String(userData?.displayName || ''),
+        bio: String(userData?.bio || ''),
+        photoURL: profileImageUri || String(userData?.photoURL || ''),
+        profileAssetId: userData?.profileAssetId || '',
+        bannerURL: bannerImageUri || String(userData?.bannerUrl || ''),
+        bannerAssetId: userData?.bannerAssetId || '',
+        themeColors: (userData?.themeColors as ProfileThemeColors) || DEFAULT_THEME_COLORS,
+      });
+    }
+  };
+
+  const saveServerProfile = async () => {
+    if (!currentUser || !selectedServer || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const persona = {
+        nickname: serverEditForm.nickname.trim(),
+        bio: serverEditForm.bio.trim().slice(0, 300),
+        photoURL: serverEditForm.photoURL || '',
+        profileAssetId: serverEditForm.profileAssetId || '',
+        bannerURL: serverEditForm.bannerURL || '',
+        bannerAssetId: serverEditForm.bannerAssetId || '',
+        themeColors: serverEditForm.themeColors || DEFAULT_THEME_COLORS,
+        updatedAt: serverTimestamp(),
+      };
+
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        [`serverProfiles.${selectedServer.id}`]: persona,
+        updatedAt: serverTimestamp(),
+      });
+
+      try {
+        localStorage.setItem(
+          `shinzi_sp_${currentUser.uid}_${selectedServer.id}`,
+          JSON.stringify(persona)
+        );
+      } catch {}
+
+      await loadProfile();
+      setIsEditing(false);
+    } catch (e) {
+      console.error('Failed to save server profile:', e);
+      setError(messageOf(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveUserProfile = async () => {
+    if (!currentUser || !selectedUser || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const persona = {
+        nickname: userEditForm.nickname.trim(),
+        bio: userEditForm.bio.trim().slice(0, 300),
+        photoURL: userEditForm.photoURL || '',
+        profileAssetId: userEditForm.profileAssetId || '',
+        bannerURL: userEditForm.bannerURL || '',
+        bannerAssetId: userEditForm.bannerAssetId || '',
+        themeColors: userEditForm.themeColors || DEFAULT_THEME_COLORS,
+        updatedAt: serverTimestamp(),
+      };
+
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        [`userProfiles.${selectedUser.id}`]: persona,
+        updatedAt: serverTimestamp(),
+      });
+
+      try {
+        localStorage.setItem(
+          `shinzi_up_${currentUser.uid}_${selectedUser.id}`,
+          JSON.stringify(persona)
+        );
+      } catch {}
+
+      await loadProfile();
+      setIsEditing(false);
+    } catch (e) {
+      console.error('Failed to save user profile:', e);
+      setError(messageOf(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const canSaveChanges = useMemo(() => {
+    if (saving) return false;
+    if (editTab === 'profile') return hasChanges;
+    if (editTab === 'server') {
+      if (!selectedServer) return false;
+      const orig = userData?.serverProfiles?.[selectedServer.id] || {};
+      return (
+        (serverEditForm.nickname || '').trim() !== (orig.nickname || orig.displayName || '').trim() ||
+        (serverEditForm.bio || '').trim() !== (orig.bio || '').trim() ||
+        (serverEditForm.photoURL || '') !== (orig.photoURL || '') ||
+        (serverEditForm.bannerURL || '') !== (orig.bannerURL || '') ||
+        Boolean(serverEditForm.themeColors?.primary && serverEditForm.themeColors?.primary !== orig.themeColors?.primary)
+      );
+    }
+    if (editTab === 'user') {
+      if (!selectedUser) return false;
+      const orig = userData?.userProfiles?.[selectedUser.id] || {};
+      return (
+        (userEditForm.nickname || '').trim() !== (orig.nickname || orig.displayName || '').trim() ||
+        (userEditForm.bio || '').trim() !== (orig.bio || '').trim() ||
+        (userEditForm.photoURL || '') !== (orig.photoURL || '') ||
+        (userEditForm.bannerURL || '') !== (orig.bannerURL || '') ||
+        Boolean(userEditForm.themeColors?.primary && userEditForm.themeColors?.primary !== orig.themeColors?.primary)
+      );
+    }
+    return false;
+  }, [saving, editTab, hasChanges, selectedServer, selectedUser, serverEditForm, userEditForm, userData]);
 
 
   // Handle selected file from input (Avatar or Banner)
@@ -870,6 +1182,60 @@ useEffect(() => {
 
       if (!uploadedFile?.fileId) {
         throw new Error('[Drive Upload] Google Drive upload completed without returning a file ID.');
+      }
+
+      // Handle Per-Server profile upload
+      if (editTab === 'server' && selectedServer) {
+        const driveUrl = dataUriPreview || `https://lh3.googleusercontent.com/d/${uploadedFile.fileId}=s800`;
+        if (type === 'banner') {
+          setServerEditForm((prev) => ({
+            ...prev,
+            bannerURL: driveUrl,
+            bannerAssetId: uploadedFile.fileId,
+          }));
+          try {
+            localStorage.setItem(`shinzi_sp_${currentUser.uid}_${selectedServer.id}_banner`, driveUrl);
+          } catch {}
+        } else {
+          setServerEditForm((prev) => ({
+            ...prev,
+            photoURL: driveUrl,
+            profileAssetId: uploadedFile.fileId,
+          }));
+          try {
+            localStorage.setItem(`shinzi_sp_${currentUser.uid}_${selectedServer.id}_avatar`, driveUrl);
+          } catch {}
+        }
+        setMediaUploadLoading(false);
+        setCropModalData(null);
+        return;
+      }
+
+      // Handle Per-User profile upload
+      if (editTab === 'user' && selectedUser) {
+        const driveUrl = dataUriPreview || `https://lh3.googleusercontent.com/d/${uploadedFile.fileId}=s800`;
+        if (type === 'banner') {
+          setUserEditForm((prev) => ({
+            ...prev,
+            bannerURL: driveUrl,
+            bannerAssetId: uploadedFile.fileId,
+          }));
+          try {
+            localStorage.setItem(`shinzi_up_${currentUser.uid}_${selectedUser.id}_banner`, driveUrl);
+          } catch {}
+        } else {
+          setUserEditForm((prev) => ({
+            ...prev,
+            photoURL: driveUrl,
+            profileAssetId: uploadedFile.fileId,
+          }));
+          try {
+            localStorage.setItem(`shinzi_up_${currentUser.uid}_${selectedUser.id}_avatar`, driveUrl);
+          } catch {}
+        }
+        setMediaUploadLoading(false);
+        setCropModalData(null);
+        return;
       }
 
       // 5. Update profile and save asset record via serverless API
@@ -994,8 +1360,33 @@ useEffect(() => {
   }
 
   const effectiveTheme = isEditing
-    ? editForm.themeColors
+    ? (editTab === 'server' && selectedServer
+        ? (serverEditForm.themeColors || DEFAULT_THEME_COLORS)
+        : editTab === 'user' && selectedUser
+          ? (userEditForm.themeColors || DEFAULT_THEME_COLORS)
+          : editForm.themeColors)
     : ((userData?.themeColors as ProfileThemeColors) || DEFAULT_THEME_COLORS);
+
+  const activeBannerUri =
+    isEditing && editTab === 'server' && selectedServer
+      ? (serverEditForm.bannerURL || bannerImageUri)
+      : isEditing && editTab === 'user' && selectedUser
+        ? (userEditForm.bannerURL || bannerImageUri)
+        : bannerImageUri;
+
+  const activeAvatarUri =
+    isEditing && editTab === 'server' && selectedServer
+      ? (serverEditForm.photoURL || profileImageUri)
+      : isEditing && editTab === 'user' && selectedUser
+        ? (userEditForm.photoURL || profileImageUri)
+        : profileImageUri;
+
+  const activeDisplayName =
+    isEditing && editTab === 'server' && selectedServer
+      ? (serverEditForm.nickname || editForm.displayName || 'Server Nickname')
+      : isEditing && editTab === 'user' && selectedUser
+        ? (userEditForm.nickname || editForm.displayName || 'Custom Nickname')
+        : (editForm.displayName || 'Shinzi User');
 
   const hasCustomTheme = Boolean(
     effectiveTheme &&
@@ -1015,6 +1406,93 @@ useEffect(() => {
           : undefined
       }
     >
+      {/* Top Edit Tabs: Profile | Per-server Profile | Per-user Profile (IMG-20261128-WA0002) */}
+      {isEditing && (
+        <div className="sh-edit-tabs-nav-container">
+          <div className="sh-edit-tabs-nav">
+            <button
+              type="button"
+              className={`sh-edit-tab-btn ${editTab === 'profile' ? 'active' : ''}`}
+              onClick={() => setEditTab('profile')}
+            >
+              Profile
+            </button>
+            <button
+              type="button"
+              className={`sh-edit-tab-btn ${editTab === 'server' ? 'active' : ''}`}
+              onClick={() => setEditTab('server')}
+            >
+              Per-server Profile
+            </button>
+            <button
+              type="button"
+              className={`sh-edit-tab-btn ${editTab === 'user' ? 'active' : ''}`}
+              onClick={() => setEditTab('user')}
+            >
+              Per-user Profile
+            </button>
+          </div>
+
+          {/* Per-server Selector (IMG-20261128-WA0001, IMG-20261128-WA0009) */}
+          {editTab === 'server' && (
+            <div
+              className="sh-persona-selector-card"
+              onClick={() => setShowServerPicker(true)}
+              role="button"
+              tabIndex={0}
+            >
+              <div className="sh-persona-selector-left">
+                <span className="sh-persona-selector-label">SERVER</span>
+                {selectedServer ? (
+                  <div className="sh-persona-selector-val">
+                    {selectedServer.iconUrl ? (
+                      <img src={selectedServer.iconUrl} alt="" className="sh-persona-srv-icon" />
+                    ) : (
+                      <div className="sh-persona-srv-icon-fallback">
+                        {selectedServer.name.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <span className="sh-persona-srv-name">{selectedServer.name}</span>
+                  </div>
+                ) : (
+                  <span className="sh-persona-selector-placeholder">Select server &gt;</span>
+                )}
+              </div>
+              <ChevronRight size={18} className="sh-persona-selector-arrow" />
+            </div>
+          )}
+
+          {/* Per-user Selector */}
+          {editTab === 'user' && (
+            <div
+              className="sh-persona-selector-card"
+              onClick={() => setShowUserPicker(true)}
+              role="button"
+              tabIndex={0}
+            >
+              <div className="sh-persona-selector-left">
+                <span className="sh-persona-selector-label">USER</span>
+                {selectedUser ? (
+                  <div className="sh-persona-selector-val">
+                    {selectedUser.photoURL ? (
+                      <img src={selectedUser.photoURL} alt="" className="sh-persona-srv-icon" />
+                    ) : (
+                      <div className="sh-persona-srv-icon-fallback">
+                        {selectedUser.displayName.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <span className="sh-persona-srv-name">{selectedUser.displayName}</span>
+                  </div>
+                ) : (
+                  <span className="sh-persona-selector-placeholder">Select user &gt;</span>
+                )}
+              </div>
+              <ChevronRight size={18} className="sh-persona-selector-arrow" />
+            </div>
+          )}
+        </div>
+      )}
+
       <section
         className={`sh-profile-card ${hasCustomTheme ? 'sh-profile-custom-theme' : ''}`}
         style={
@@ -1035,15 +1513,15 @@ useEffect(() => {
         <div
           className="sh-profile-banner"
           style={
-            bannerImageUri && !isMediaVideo(bannerImageUri)
+            activeBannerUri && !isMediaVideo(activeBannerUri)
               ? {
                   backgroundImage:
-                    `linear-gradient(180deg, transparent, #00000099), url("${bannerImageUri}")`,
+                    `linear-gradient(180deg, transparent, #00000099), url("${activeBannerUri}")`,
                 }
               : undefined
           }
         >
-          {(!bannerImageUri || isMediaVideo(bannerImageUri)) && (
+          {(!activeBannerUri || isMediaVideo(activeBannerUri)) && (
             <div className="sh-banner-glow" />
           )}
 
@@ -1146,12 +1624,12 @@ useEffect(() => {
               style={{ cursor: isEditing ? 'default' : 'pointer' }}
               title={isEditing ? 'Edit Profile' : 'Change Online Status'}
             >
-              {assetLoading && !profileImageUri ? (
+              {assetLoading && !activeAvatarUri ? (
                 <div className="sh-avatar sh-avatar-skeleton" />
-              ) : profileImageUri && !isMediaVideo(profileImageUri) ? (
+              ) : activeAvatarUri && !isMediaVideo(activeAvatarUri) ? (
                 <img
                   className="sh-avatar"
-                  src={profileImageUri}
+                  src={activeAvatarUri}
                   alt="Profile"
                   loading="eager"
                   decoding="async"
@@ -1242,7 +1720,7 @@ useEffect(() => {
           <div className="sh-identity-copy">
             <h2>
               {renderStyledDisplayName(
-                isEditing ? (editForm.displayName || 'Shinzi User') : (userData.displayName || 'Shinzi User'),
+                isEditing ? activeDisplayName : (userData.displayName || 'Shinzi User'),
                 isEditing ? editForm.displayNameStyle : userData.displayNameStyle
               )}
             </h2>
@@ -1280,216 +1758,483 @@ useEffect(() => {
      
 
         {isEditing ? (
-          <section className="sh-edit-panel">
-            <label>
-              Display name
-              <input
-                maxLength={50}
-                value={editForm.displayName}
-                onChange={(e) =>
-                  setEditForm((v) => ({
-                    ...v,
-                    displayName: e.target.value,
-                  }))
-                }
-              />
-            </label>
-
-            <label>
-              Username
-              <input
-                maxLength={15}
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                value={editForm.username}
-                onChange={(e) =>
-                  setEditForm((v) => ({
-                    ...v,
-                    username: e.target.value
-                      .toLowerCase()
-                      .replace(/[^a-z0-9_]/g, ''),
-                  }))
-                }
-              />
-              <small>
-                3–15 lowercase letters, numbers, or underscores.
-                Username can be changed up to 2 days per change.
-              </small>
-            </label>
-
-            <label>
-              Bio
-              <textarea
-                maxLength={300}
-                rows={3}
-                value={editForm.bio}
-                onChange={(e) =>
-                  setEditForm((v) => ({
-                    ...v,
-                    bio: e.target.value,
-                  }))
-                }
-              />
-            </label>
-
-                        <label>
-              Pronouns
-              <input
-                maxLength={20}
-                placeholder="Add your pronouns"
-                value={editForm.pronouns}
-                onChange={(e) =>
-                  setEditForm((v) => ({ ...v, pronouns: e.target.value }))
-                }
-              />
-            </label>
-
-            {/* Discord Profile Theme Section (IMG-20261120-WA0001, IMG-20261120-WA0003) */}
-            <div className="sh-profile-theme-section">
-              <div className="sh-theme-section-header">
-                <span className="sh-theme-section-title">PROFILE THEME</span>
-                <p className="sh-theme-section-subtitle">Customize the colors of your profile</p>
-              </div>
-
-              <div className="sh-theme-boxes-row">
-                {/* Primary */}
-                <div
-                  className="sh-theme-box-wrap"
-                  onClick={() => setColorPickerTarget('primary')}
-                  role="button"
-                  tabIndex={0}
-                >
-                  <div
-                    className="sh-theme-color-box"
-                    style={{ backgroundColor: editForm.themeColors?.primary || '#000000' }}
-                  >
-                    <div className="sh-theme-box-pencil">
-                      <Pencil size={11} color="#ffffff" />
-                    </div>
-                  </div>
-                  <span className="sh-theme-box-label">Primary</span>
-                </div>
-
-                {/* Secondary */}
-                <div
-                  className="sh-theme-box-wrap"
-                  onClick={() => setColorPickerTarget('secondary')}
-                  role="button"
-                  tabIndex={0}
-                >
-                  <div
-                    className="sh-theme-color-box"
-                    style={{ backgroundColor: editForm.themeColors?.secondary || '#000000' }}
-                  >
-                    <div className="sh-theme-box-pencil">
-                      <Pencil size={11} color="#ffffff" />
-                    </div>
-                  </div>
-                  <span className="sh-theme-box-label">Secondary</span>
-                </div>
-
-                {/* Accent */}
-                <div
-                  className="sh-theme-box-wrap"
-                  onClick={() => setColorPickerTarget('accent')}
-                  role="button"
-                  tabIndex={0}
-                >
-                  <div
-                    className="sh-theme-color-box"
-                    style={{ backgroundColor: editForm.themeColors?.accent || '#000000' }}
-                  >
-                    <div className="sh-theme-box-pencil">
-                      <Pencil size={11} color="#ffffff" />
-                    </div>
-                  </div>
-                  <span className="sh-theme-box-label">Accent</span>
-                </div>
-              </div>
-
-              {/* Display Name Styles Entry Card */}
-              <div className="sh-dns-entry-container" style={{ margin: '14px 0 10px' }}>
-                <div className="sh-theme-section-header" style={{ marginBottom: 6 }}>
-                  <span className="sh-theme-section-title">DISPLAY NAME STYLES</span>
-                  <p className="sh-theme-section-subtitle">Customize the font, gradient &amp; effect of your name</p>
-                </div>
-                <div
-                  className="sh-style-entry-card"
-                  onClick={() => setShowDisplayNameStyleModal(true)}
-                  role="button"
-                  tabIndex={0}
-                >
-                  <div className="sh-style-entry-badge">
-                    {renderStyledDisplayName('Text', editForm.displayNameStyle)}
-                  </div>
-                  <div className="sh-style-entry-info">
-                    <div className="sh-style-entry-title">
-                      {(editForm.displayNameStyle?.fontName || 'Standard')} + {(
-                        DISPLAY_EFFECTS.find((e) => e.id === editForm.displayNameStyle?.effectId)?.name ||
-                        WEB_GRADIENTS_LIBRARY.find((g) => g.id === editForm.displayNameStyle?.effectId)?.name ||
-                        (editForm.displayNameStyle?.effectId
-                          ? editForm.displayNameStyle.effectId.charAt(0).toUpperCase() +
-                            editForm.displayNameStyle.effectId.slice(1)
-                          : 'Standard')
-                      )}
-                    </div>
-                  </div>
-                  <div
-                    className="sh-style-entry-swatch"
-                    style={{
-                      background:
-                        editForm.displayNameStyle?.gradientCss &&
-                        editForm.displayNameStyle.gradientCss !== 'none'
-                          ? editForm.displayNameStyle.gradientCss
-                          : 'linear-gradient(135deg, #ffffff, #aaaaaa)',
-                    }}
+          editTab === 'server' ? (
+            /* Per-server Profile Edit Form */
+            selectedServer ? (
+              <section className="sh-edit-panel">
+                <label>
+                  Server Nickname
+                  <input
+                    maxLength={50}
+                    value={serverEditForm.nickname}
+                    placeholder={String(userData?.displayName || 'Server Nickname')}
+                    onChange={(e) =>
+                      setServerEditForm((v) => ({ ...v, nickname: e.target.value }))
+                    }
                   />
-                  <ChevronRight size={18} className="sh-style-entry-arrow" />
+                  <small>Customize how your nickname appears in {selectedServer.name}.</small>
+                </label>
+
+                <label>
+                  Server Bio
+                  <textarea
+                    maxLength={300}
+                    rows={3}
+                    value={serverEditForm.bio}
+                    placeholder={String(userData?.bio || 'About me in this server...')}
+                    onChange={(e) =>
+                      setServerEditForm((v) => ({ ...v, bio: e.target.value }))
+                    }
+                  />
+                </label>
+
+                {/* Discord Profile Theme Section for Server */}
+                <div className="sh-profile-theme-section">
+                  <div className="sh-theme-section-header">
+                    <span className="sh-theme-section-title">PROFILE THEME</span>
+                    <p className="sh-theme-section-subtitle">Customize the colors for this server</p>
+                  </div>
+
+                  <div className="sh-theme-boxes-row">
+                    <div
+                      className="sh-theme-box-wrap"
+                      onClick={() => setColorPickerTarget('primary')}
+                      role="button"
+                      tabIndex={0}
+                    >
+                      <div
+                        className="sh-theme-color-box"
+                        style={{ backgroundColor: serverEditForm.themeColors?.primary || '#000000' }}
+                      >
+                        <div className="sh-theme-box-pencil">
+                          <Pencil size={11} color="#ffffff" />
+                        </div>
+                      </div>
+                      <span className="sh-theme-box-label">Primary</span>
+                    </div>
+
+                    <div
+                      className="sh-theme-box-wrap"
+                      onClick={() => setColorPickerTarget('secondary')}
+                      role="button"
+                      tabIndex={0}
+                    >
+                      <div
+                        className="sh-theme-color-box"
+                        style={{ backgroundColor: serverEditForm.themeColors?.secondary || '#000000' }}
+                      >
+                        <div className="sh-theme-box-pencil">
+                          <Pencil size={11} color="#ffffff" />
+                        </div>
+                      </div>
+                      <span className="sh-theme-box-label">Secondary</span>
+                    </div>
+
+                    <div
+                      className="sh-theme-box-wrap"
+                      onClick={() => setColorPickerTarget('accent')}
+                      role="button"
+                      tabIndex={0}
+                    >
+                      <div
+                        className="sh-theme-color-box"
+                        style={{ backgroundColor: serverEditForm.themeColors?.accent || '#000000' }}
+                      >
+                        <div className="sh-theme-box-pencil">
+                          <Pencil size={11} color="#ffffff" />
+                        </div>
+                      </div>
+                      <span className="sh-theme-box-label">Accent</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="sh-surprise-me-button"
+                    disabled={extractingTheme}
+                    onClick={() => void handleSurpriseMe()}
+                  >
+                    <Sparkles size={16} />
+                    <span>{extractingTheme ? 'Extracting colors…' : 'Surprise me'}</span>
+                  </button>
                 </div>
+
+                <div className="sh-edit-actions">
+                  <button
+                    type="button"
+                    className="sh-button sh-button-muted"
+                    disabled={saving}
+                    onClick={cancelEditing}
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`sh-button ${!canSaveChanges || saving ? 'sh-button-disabled' : ''}`}
+                    disabled={!canSaveChanges || saving}
+                    onClick={() => void saveServerProfile()}
+                  >
+                    {saving ? 'Saving…' : 'Save changes'}
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <div className="sh-persona-empty-prompt">
+                <Server size={38} className="sh-persona-empty-icon" />
+                <h4>Choose a server</h4>
+                <p>Select a server above to create or customize your server profile.</p>
+                <button
+                  type="button"
+                  className="sh-button"
+                  onClick={() => setShowServerPicker(true)}
+                >
+                  Select server &gt;
+                </button>
+              </div>
+            )
+          ) : editTab === 'user' ? (
+            /* Per-user Profile Edit Form */
+            selectedUser ? (
+              <section className="sh-edit-panel">
+                <label>
+                  Custom Nickname
+                  <input
+                    maxLength={50}
+                    value={userEditForm.nickname}
+                    placeholder={String(userData?.displayName || 'Custom Nickname')}
+                    onChange={(e) =>
+                      setUserEditForm((v) => ({ ...v, nickname: e.target.value }))
+                    }
+                  />
+                  <small>Customize how your nickname appears when chatting with {selectedUser.displayName}.</small>
+                </label>
+
+                <label>
+                  Custom Bio
+                  <textarea
+                    maxLength={300}
+                    rows={3}
+                    value={userEditForm.bio}
+                    placeholder={String(userData?.bio || 'About me for this friend...')}
+                    onChange={(e) =>
+                      setUserEditForm((v) => ({ ...v, bio: e.target.value }))
+                    }
+                  />
+                </label>
+
+                {/* Discord Profile Theme Section for Friend */}
+                <div className="sh-profile-theme-section">
+                  <div className="sh-theme-section-header">
+                    <span className="sh-theme-section-title">PROFILE THEME</span>
+                    <p className="sh-theme-section-subtitle">Customize the colors for this friend</p>
+                  </div>
+
+                  <div className="sh-theme-boxes-row">
+                    <div
+                      className="sh-theme-box-wrap"
+                      onClick={() => setColorPickerTarget('primary')}
+                      role="button"
+                      tabIndex={0}
+                    >
+                      <div
+                        className="sh-theme-color-box"
+                        style={{ backgroundColor: userEditForm.themeColors?.primary || '#000000' }}
+                      >
+                        <div className="sh-theme-box-pencil">
+                          <Pencil size={11} color="#ffffff" />
+                        </div>
+                      </div>
+                      <span className="sh-theme-box-label">Primary</span>
+                    </div>
+
+                    <div
+                      className="sh-theme-box-wrap"
+                      onClick={() => setColorPickerTarget('secondary')}
+                      role="button"
+                      tabIndex={0}
+                    >
+                      <div
+                        className="sh-theme-color-box"
+                        style={{ backgroundColor: userEditForm.themeColors?.secondary || '#000000' }}
+                      >
+                        <div className="sh-theme-box-pencil">
+                          <Pencil size={11} color="#ffffff" />
+                        </div>
+                      </div>
+                      <span className="sh-theme-box-label">Secondary</span>
+                    </div>
+
+                    <div
+                      className="sh-theme-box-wrap"
+                      onClick={() => setColorPickerTarget('accent')}
+                      role="button"
+                      tabIndex={0}
+                    >
+                      <div
+                        className="sh-theme-color-box"
+                        style={{ backgroundColor: userEditForm.themeColors?.accent || '#000000' }}
+                      >
+                        <div className="sh-theme-box-pencil">
+                          <Pencil size={11} color="#ffffff" />
+                        </div>
+                      </div>
+                      <span className="sh-theme-box-label">Accent</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="sh-surprise-me-button"
+                    disabled={extractingTheme}
+                    onClick={() => void handleSurpriseMe()}
+                  >
+                    <Sparkles size={16} />
+                    <span>{extractingTheme ? 'Extracting colors…' : 'Surprise me'}</span>
+                  </button>
+                </div>
+
+                <div className="sh-edit-actions">
+                  <button
+                    type="button"
+                    className="sh-button sh-button-muted"
+                    disabled={saving}
+                    onClick={cancelEditing}
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`sh-button ${!canSaveChanges || saving ? 'sh-button-disabled' : ''}`}
+                    disabled={!canSaveChanges || saving}
+                    onClick={() => void saveUserProfile()}
+                  >
+                    {saving ? 'Saving…' : 'Save changes'}
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <div className="sh-persona-empty-prompt">
+                <MessageCircle size={38} className="sh-persona-empty-icon" />
+                <h4>Choose a user</h4>
+                <p>Select a user above to create or customize your per-user profile.</p>
+                <button
+                  type="button"
+                  className="sh-button"
+                  onClick={() => setShowUserPicker(true)}
+                >
+                  Select user &gt;
+                </button>
+              </div>
+            )
+          ) : (
+            /* Main Profile Edit Form */
+            <section className="sh-edit-panel">
+              <label>
+                Display name
+                <input
+                  maxLength={50}
+                  value={editForm.displayName}
+                  onChange={(e) =>
+                    setEditForm((v) => ({
+                      ...v,
+                      displayName: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label>
+                Username
+                <input
+                  maxLength={15}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={editForm.username}
+                  onChange={(e) =>
+                    setEditForm((v) => ({
+                      ...v,
+                      username: e.target.value
+                        .toLowerCase()
+                        .replace(/[^a-z0-9_]/g, ''),
+                    }))
+                  }
+                />
+                <small>
+                  3–15 lowercase letters, numbers, or underscores.
+                  Username can be changed up to 2 days per change.
+                </small>
+              </label>
+
+              <label>
+                Bio
+                <textarea
+                  maxLength={300}
+                  rows={3}
+                  value={editForm.bio}
+                  onChange={(e) =>
+                    setEditForm((v) => ({
+                      ...v,
+                      bio: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label>
+                Pronouns
+                <input
+                  maxLength={20}
+                  placeholder="Add your pronouns"
+                  value={editForm.pronouns}
+                  onChange={(e) =>
+                    setEditForm((v) => ({ ...v, pronouns: e.target.value }))
+                  }
+                />
+              </label>
+
+              {/* Discord Profile Theme Section (IMG-20261120-WA0001, IMG-20261120-WA0003) */}
+              <div className="sh-profile-theme-section">
+                <div className="sh-theme-section-header">
+                  <span className="sh-theme-section-title">PROFILE THEME</span>
+                  <p className="sh-theme-section-subtitle">Customize the colors of your profile</p>
+                </div>
+
+                <div className="sh-theme-boxes-row">
+                  {/* Primary */}
+                  <div
+                    className="sh-theme-box-wrap"
+                    onClick={() => setColorPickerTarget('primary')}
+                    role="button"
+                    tabIndex={0}
+                  >
+                    <div
+                      className="sh-theme-color-box"
+                      style={{ backgroundColor: editForm.themeColors?.primary || '#000000' }}
+                    >
+                      <div className="sh-theme-box-pencil">
+                        <Pencil size={11} color="#ffffff" />
+                      </div>
+                    </div>
+                    <span className="sh-theme-box-label">Primary</span>
+                  </div>
+
+                  {/* Secondary */}
+                  <div
+                    className="sh-theme-box-wrap"
+                    onClick={() => setColorPickerTarget('secondary')}
+                    role="button"
+                    tabIndex={0}
+                  >
+                    <div
+                      className="sh-theme-color-box"
+                      style={{ backgroundColor: editForm.themeColors?.secondary || '#000000' }}
+                    >
+                      <div className="sh-theme-box-pencil">
+                        <Pencil size={11} color="#ffffff" />
+                      </div>
+                    </div>
+                    <span className="sh-theme-box-label">Secondary</span>
+                  </div>
+
+                  {/* Accent */}
+                  <div
+                    className="sh-theme-box-wrap"
+                    onClick={() => setColorPickerTarget('accent')}
+                    role="button"
+                    tabIndex={0}
+                  >
+                    <div
+                      className="sh-theme-color-box"
+                      style={{ backgroundColor: editForm.themeColors?.accent || '#000000' }}
+                    >
+                      <div className="sh-theme-box-pencil">
+                        <Pencil size={11} color="#ffffff" />
+                      </div>
+                    </div>
+                    <span className="sh-theme-box-label">Accent</span>
+                  </div>
+                </div>
+
+                {/* Display Name Styles Entry Card */}
+                <div className="sh-dns-entry-container" style={{ margin: '14px 0 10px' }}>
+                  <div className="sh-theme-section-header" style={{ marginBottom: 6 }}>
+                    <span className="sh-theme-section-title">DISPLAY NAME STYLES</span>
+                    <p className="sh-theme-section-subtitle">Customize the font, gradient &amp; effect of your name</p>
+                  </div>
+                  <div
+                    className="sh-style-entry-card"
+                    onClick={() => setShowDisplayNameStyleModal(true)}
+                    role="button"
+                    tabIndex={0}
+                  >
+                    <div className="sh-style-entry-badge">
+                      {renderStyledDisplayName('Text', editForm.displayNameStyle)}
+                    </div>
+                    <div className="sh-style-entry-info">
+                      <div className="sh-style-entry-title">
+                        {(editForm.displayNameStyle?.fontName || 'Standard')} + {(
+                          DISPLAY_EFFECTS.find((e) => e.id === editForm.displayNameStyle?.effectId)?.name ||
+                          WEB_GRADIENTS_LIBRARY.find((g) => g.id === editForm.displayNameStyle?.effectId)?.name ||
+                          (editForm.displayNameStyle?.effectId
+                            ? editForm.displayNameStyle.effectId.charAt(0).toUpperCase() +
+                              editForm.displayNameStyle.effectId.slice(1)
+                            : 'Standard')
+                        )}
+                      </div>
+                    </div>
+                    <div
+                      className="sh-style-entry-swatch"
+                      style={{
+                        background:
+                          editForm.displayNameStyle?.gradientCss &&
+                          editForm.displayNameStyle.gradientCss !== 'none'
+                            ? editForm.displayNameStyle.gradientCss
+                            : 'linear-gradient(135deg, #ffffff, #aaaaaa)',
+                      }}
+                    />
+                    <ChevronRight size={18} className="sh-style-entry-arrow" />
+                  </div>
+                </div>
+
+                {/* Surprise me button */}
+                <button
+                  type="button"
+                  className="sh-surprise-me-button"
+                  disabled={extractingTheme}
+                  onClick={() => void handleSurpriseMe()}
+                >
+                  <Sparkles size={16} />
+                  <span>{extractingTheme ? 'Extracting colors…' : 'Surprise me'}</span>
+                </button>
               </div>
 
-              {/* Surprise me button */}
-              <button
-                type="button"
-                className="sh-surprise-me-button"
-                disabled={extractingTheme}
-                onClick={() => void handleSurpriseMe()}
-              >
-                <Sparkles size={16} />
-                <span>{extractingTheme ? 'Extracting colors…' : 'Surprise me'}</span>
-              </button>
-            </div>
-              
+              <div className="sh-edit-actions">
+                <button
+                  type="button"
+                  className="sh-button sh-button-muted"
+                  disabled={saving}
+                  onClick={cancelEditing}
+                >
+                  Cancel
+                </button>
 
-            <div className="sh-edit-actions">
-              <button
-                type="button"
-                className="sh-button sh-button-muted"
-                disabled={saving}
-                onClick={cancelEditing}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                className={`sh-button ${!hasChanges || saving ? 'sh-button-disabled' : ''}`}
-                disabled={!hasChanges || saving}
-                onClick={() => {
-                  if (!hasChanges || saving) return;
-                  void saveProfile();
-                }}
-              >
-                {saving ? 'Saving…' : 'Save changes'}
-              </button>
-            </div>
-
-            <p className="sh-muted-note">
-              Profile image and banner editing are not available in
-              this form yet.
-            </p>
-          </section>
+                <button
+                  type="button"
+                  className={`sh-button ${!canSaveChanges || saving ? 'sh-button-disabled' : ''}`}
+                  disabled={!canSaveChanges || saving}
+                  onClick={() => {
+                    if (!canSaveChanges || saving) return;
+                    void saveProfile();
+                  }}
+                >
+                  {saving ? 'Saving…' : 'Save changes'}
+                </button>
+              </div>
+            </section>
+          )
         ) : (
               <div className="sh-profile-content">
                 {/* Spotify Live Listening Card (IMG-20261123-WA0002) */}
@@ -1831,22 +2576,157 @@ useEffect(() => {
         }
         initialColor={
           colorPickerTarget
-            ? editForm.themeColors?.[colorPickerTarget] || '#000000'
+            ? (editTab === 'server'
+                ? serverEditForm.themeColors?.[colorPickerTarget]
+                : editTab === 'user'
+                  ? userEditForm.themeColors?.[colorPickerTarget]
+                  : editForm.themeColors?.[colorPickerTarget]) || '#000000'
             : '#000000'
         }
         onSelect={(selectedColor) => {
           if (colorPickerTarget) {
-            setEditForm((prev) => ({
-              ...prev,
-              themeColors: {
-                ...prev.themeColors,
-                [colorPickerTarget]: selectedColor,
-              },
-            }));
+            if (editTab === 'server') {
+              setServerEditForm((prev) => ({
+                ...prev,
+                themeColors: {
+                  ...(prev.themeColors || DEFAULT_THEME_COLORS),
+                  [colorPickerTarget]: selectedColor,
+                },
+              }));
+            } else if (editTab === 'user') {
+              setUserEditForm((prev) => ({
+                ...prev,
+                themeColors: {
+                  ...(prev.themeColors || DEFAULT_THEME_COLORS),
+                  [colorPickerTarget]: selectedColor,
+                },
+              }));
+            } else {
+              setEditForm((prev) => ({
+                ...prev,
+                themeColors: {
+                  ...prev.themeColors,
+                  [colorPickerTarget]: selectedColor,
+                },
+              }));
+            }
           }
         }}
         onClose={() => setColorPickerTarget(null)}
       />
+
+      {/* Choose a Server Bottom Sheet (IMG-20261128-WA0009) */}
+      {showServerPicker && (
+        <div className="sh-picker-modal-backdrop" onClick={() => setShowServerPicker(false)}>
+          <div className="sh-picker-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sh-picker-header">
+              <h3>Choose a server</h3>
+              <button
+                type="button"
+                className="sh-picker-close-btn"
+                onClick={() => setShowServerPicker(false)}
+                aria-label="Close"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="sh-picker-searchbox">
+              <Search size={16} />
+              <input
+                placeholder="Search"
+                value={serverPickerSearch}
+                onChange={(e) => setServerPickerSearch(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div className="sh-picker-list">
+              {filteredServers.length === 0 ? (
+                <div className="sh-picker-empty">No servers found</div>
+              ) : (
+                filteredServers.map((srv) => (
+                  <button
+                    key={srv.id}
+                    type="button"
+                    className={`sh-picker-row ${selectedServer?.id === srv.id ? 'active' : ''}`}
+                    onClick={() => handleSelectServer(srv)}
+                  >
+                    <div className="sh-picker-row-left">
+                      {srv.iconUrl ? (
+                        <img src={srv.iconUrl} alt="" className="sh-picker-icon" />
+                      ) : (
+                        <div className="sh-picker-icon-fallback">
+                          {srv.name.charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <span className="sh-picker-row-name">{srv.name}</span>
+                    </div>
+                    {selectedServer?.id === srv.id && <Check size={18} className="sh-picker-check" />}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Choose a User Bottom Sheet */}
+      {showUserPicker && (
+        <div className="sh-picker-modal-backdrop" onClick={() => setShowUserPicker(false)}>
+          <div className="sh-picker-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sh-picker-header">
+              <h3>Choose a user</h3>
+              <button
+                type="button"
+                className="sh-picker-close-btn"
+                onClick={() => setShowUserPicker(false)}
+                aria-label="Close"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="sh-picker-searchbox">
+              <Search size={16} />
+              <input
+                placeholder="Search"
+                value={userPickerSearch}
+                onChange={(e) => setUserPickerSearch(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div className="sh-picker-list">
+              {filteredUsers.length === 0 ? (
+                <div className="sh-picker-empty">No users found</div>
+              ) : (
+                filteredUsers.map((u) => (
+                  <button
+                    key={u.id}
+                    type="button"
+                    className={`sh-picker-row ${selectedUser?.id === u.id ? 'active' : ''}`}
+                    onClick={() => handleSelectUser(u)}
+                  >
+                    <div className="sh-picker-row-left">
+                      {u.photoURL ? (
+                        <img src={u.photoURL} alt="" className="sh-picker-icon" />
+                      ) : (
+                        <div className="sh-picker-icon-fallback">
+                          {u.displayName.charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="sh-picker-user-text">
+                        <span className="sh-picker-row-name">{u.displayName}</span>
+                        {u.username && (
+                          <span className="sh-picker-user-sub">{u.username.replace(/^@/, '')}</span>
+                        )}
+                      </div>
+                    </div>
+                    {selectedUser?.id === u.id && <Check size={18} className="sh-picker-check" />}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Display Name Style Modal (IMG-20261120-WA0011 & WA0012) */}
       {showDisplayNameStyleModal && (
