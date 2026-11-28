@@ -343,6 +343,7 @@ useEffect(() => {
     bannerURL: string;
     bannerAssetId?: string;
     themeColors?: ProfileThemeColors;
+    displayNameStyle?: DisplayNameStyleConfig;
   }>({
     nickname: '',
     bio: '',
@@ -364,6 +365,7 @@ useEffect(() => {
     bannerURL: string;
     bannerAssetId?: string;
     themeColors?: ProfileThemeColors;
+    displayNameStyle?: DisplayNameStyleConfig;
   }>({
     nickname: '',
     bio: '',
@@ -928,6 +930,7 @@ useEffect(() => {
         bannerURL: persona.bannerURL || '',
         bannerAssetId: persona.bannerAssetId || '',
         themeColors: persona.themeColors || DEFAULT_THEME_COLORS,
+        displayNameStyle: persona.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig),
       });
     } else {
       setServerEditForm({
@@ -938,6 +941,7 @@ useEffect(() => {
         bannerURL: bannerImageUri || String(userData?.bannerUrl || ''),
         bannerAssetId: userData?.bannerAssetId || '',
         themeColors: (userData?.themeColors as ProfileThemeColors) || DEFAULT_THEME_COLORS,
+        displayNameStyle: (userData?.displayNameStyle as DisplayNameStyleConfig),
       });
     }
   };
@@ -962,6 +966,7 @@ useEffect(() => {
         bannerURL: persona.bannerURL || '',
         bannerAssetId: persona.bannerAssetId || '',
         themeColors: persona.themeColors || DEFAULT_THEME_COLORS,
+        displayNameStyle: persona.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig),
       });
     } else {
       setUserEditForm({
@@ -972,6 +977,7 @@ useEffect(() => {
         bannerURL: bannerImageUri || String(userData?.bannerUrl || ''),
         bannerAssetId: userData?.bannerAssetId || '',
         themeColors: (userData?.themeColors as ProfileThemeColors) || DEFAULT_THEME_COLORS,
+        displayNameStyle: (userData?.displayNameStyle as DisplayNameStyleConfig),
       });
     }
   };
@@ -989,6 +995,7 @@ useEffect(() => {
         bannerURL: serverEditForm.bannerURL || '',
         bannerAssetId: serverEditForm.bannerAssetId || '',
         themeColors: serverEditForm.themeColors || DEFAULT_THEME_COLORS,
+        displayNameStyle: serverEditForm.displayNameStyle || null,
         updatedAt: serverTimestamp(),
       };
 
@@ -1033,6 +1040,7 @@ useEffect(() => {
         bannerURL: userEditForm.bannerURL || '',
         bannerAssetId: userEditForm.bannerAssetId || '',
         themeColors: userEditForm.themeColors || DEFAULT_THEME_COLORS,
+        displayNameStyle: userEditForm.displayNameStyle || null,
         updatedAt: serverTimestamp(),
       };
 
@@ -1075,6 +1083,7 @@ useEffect(() => {
         (serverEditForm.bio || '').trim() !== (orig.bio || '').trim() ||
         (serverEditForm.photoURL || '') !== (orig.photoURL || '') ||
         (serverEditForm.bannerURL || '') !== (orig.bannerURL || '') ||
+        JSON.stringify(serverEditForm.displayNameStyle || {}) !== JSON.stringify(orig.displayNameStyle || {}) ||
         Boolean(serverEditForm.themeColors?.primary && serverEditForm.themeColors?.primary !== orig.themeColors?.primary)
       );
     }
@@ -1086,6 +1095,7 @@ useEffect(() => {
         (userEditForm.bio || '').trim() !== (orig.bio || '').trim() ||
         (userEditForm.photoURL || '') !== (orig.photoURL || '') ||
         (userEditForm.bannerURL || '') !== (orig.bannerURL || '') ||
+        JSON.stringify(userEditForm.displayNameStyle || {}) !== JSON.stringify(orig.displayNameStyle || {}) ||
         Boolean(userEditForm.themeColors?.primary && userEditForm.themeColors?.primary !== orig.themeColors?.primary)
       );
     }
@@ -1422,6 +1432,13 @@ useEffect(() => {
         ? (userEditForm.nickname || editForm.displayName || 'Custom Nickname')
         : (editForm.displayName || 'Shinzi User');
 
+  const activeDisplayNameStyle =
+    isEditing && editTab === 'server' && selectedServer
+      ? (serverEditForm.displayNameStyle || userData?.serverProfiles?.[selectedServer.id]?.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))
+      : isEditing && editTab === 'user' && selectedUser
+        ? (userEditForm.displayNameStyle || userData?.userProfiles?.[selectedUser.id]?.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))
+        : (isEditing ? editForm.displayNameStyle : (userData?.displayNameStyle as DisplayNameStyleConfig));
+
   const hasCustomTheme = Boolean(
     effectiveTheme &&
     ((effectiveTheme.primary && effectiveTheme.primary.toLowerCase() !== '#000000') ||
@@ -1755,7 +1772,7 @@ useEffect(() => {
             <h2>
               {renderStyledDisplayName(
                 isEditing ? activeDisplayName : (userData.displayName || 'Shinzi User'),
-                isEditing ? editForm.displayNameStyle : userData.displayNameStyle
+                activeDisplayNameStyle
               )}
             </h2>
             <p className="sh-username">
@@ -1893,6 +1910,47 @@ useEffect(() => {
                   </button>
                 </div>
 
+                {/* Display Name Styles Entry Card for Server */}
+                <div className="sh-dns-entry-container" style={{ margin: '14px 0 10px' }}>
+                  <div className="sh-theme-section-header" style={{ marginBottom: 6 }}>
+                    <span className="sh-theme-section-title">DISPLAY NAME STYLES</span>
+                    <p className="sh-theme-section-subtitle">Customize the font, gradient &amp; effect of your name</p>
+                  </div>
+                  <div
+                    className="sh-style-entry-card"
+                    onClick={() => setShowDisplayNameStyleModal(true)}
+                    role="button"
+                    tabIndex={0}
+                  >
+                    <div className="sh-style-entry-badge">
+                      {renderStyledDisplayName(serverEditForm.nickname || 'Text', serverEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))}
+                    </div>
+                    <div className="sh-style-entry-info">
+                      <div className="sh-style-entry-title">
+                        {((serverEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.fontName || 'Standard')} + {(
+                          DISPLAY_EFFECTS.find((e) => e.id === (serverEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.effectId)?.name ||
+                          WEB_GRADIENTS_LIBRARY.find((g) => g.id === (serverEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.effectId)?.name ||
+                          ((serverEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.effectId
+                            ? (serverEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))!.effectId!.charAt(0).toUpperCase() +
+                              (serverEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))!.effectId!.slice(1)
+                            : 'Standard')
+                        )}
+                      </div>
+                    </div>
+                    <div
+                      className="sh-style-entry-swatch"
+                      style={{
+                        background:
+                          (serverEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.gradientCss &&
+                          (serverEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.gradientCss !== 'none'
+                            ? (serverEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))!.gradientCss
+                            : 'linear-gradient(135deg, #ffffff, #aaaaaa)',
+                      }}
+                    />
+                    <ChevronRight size={18} className="sh-style-entry-arrow" />
+                  </div>
+                </div>
+
                 <div className="sh-edit-actions">
                   <button
                     type="button"
@@ -2013,6 +2071,47 @@ useEffect(() => {
                     <Sparkles size={16} />
                     <span>{extractingTheme ? 'Extracting colors…' : 'Surprise me'}</span>
                   </button>
+                </div>
+
+                {/* Display Name Styles Entry Card for User */}
+                <div className="sh-dns-entry-container" style={{ margin: '14px 0 10px' }}>
+                  <div className="sh-theme-section-header" style={{ marginBottom: 6 }}>
+                    <span className="sh-theme-section-title">DISPLAY NAME STYLES</span>
+                    <p className="sh-theme-section-subtitle">Customize the font, gradient &amp; effect of your name</p>
+                  </div>
+                  <div
+                    className="sh-style-entry-card"
+                    onClick={() => setShowDisplayNameStyleModal(true)}
+                    role="button"
+                    tabIndex={0}
+                  >
+                    <div className="sh-style-entry-badge">
+                      {renderStyledDisplayName(userEditForm.nickname || 'Text', userEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))}
+                    </div>
+                    <div className="sh-style-entry-info">
+                      <div className="sh-style-entry-title">
+                        {((userEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.fontName || 'Standard')} + {(
+                          DISPLAY_EFFECTS.find((e) => e.id === (userEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.effectId)?.name ||
+                          WEB_GRADIENTS_LIBRARY.find((g) => g.id === (userEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.effectId)?.name ||
+                          ((userEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.effectId
+                            ? (userEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))!.effectId!.charAt(0).toUpperCase() +
+                              (userEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))!.effectId!.slice(1)
+                            : 'Standard')
+                        )}
+                      </div>
+                    </div>
+                    <div
+                      className="sh-style-entry-swatch"
+                      style={{
+                        background:
+                          (userEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.gradientCss &&
+                          (userEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))?.gradientCss !== 'none'
+                            ? (userEditForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))!.gradientCss
+                            : 'linear-gradient(135deg, #ffffff, #aaaaaa)',
+                      }}
+                    />
+                    <ChevronRight size={18} className="sh-style-entry-arrow" />
+                  </div>
                 </div>
 
                 <div className="sh-edit-actions">
@@ -2742,17 +2841,53 @@ useEffect(() => {
       {showDisplayNameStyleModal && (
         <DisplayNameStyleModal
           isOpen={showDisplayNameStyleModal}
-          rawDisplayName={editForm.displayName || userData?.displayName || 'Shinzi User'}
+          rawDisplayName={
+            editTab === 'server'
+              ? (serverEditForm.nickname || userData?.displayName || 'Shinzi User')
+              : editTab === 'user'
+              ? (userEditForm.nickname || userData?.displayName || 'Shinzi User')
+              : (editForm.displayName || userData?.displayName || 'Shinzi User')
+          }
           username={editForm.username || userData?.username || 'username'}
           pronouns={editForm.pronouns || userData?.pronouns}
-          avatarUrl={profileImageUri || userData?.photoURL}
-          bannerUrl={bannerImageUri || userData?.bannerUrl}
-          initialStyle={editForm.displayNameStyle || userData?.displayNameStyle}
+          avatarUrl={
+            editTab === 'server'
+              ? (serverEditForm.photoURL || profileImageUri || userData?.photoURL)
+              : editTab === 'user'
+              ? (userEditForm.photoURL || profileImageUri || userData?.photoURL)
+              : (profileImageUri || userData?.photoURL)
+          }
+          bannerUrl={
+            editTab === 'server'
+              ? (serverEditForm.bannerURL || bannerImageUri || userData?.bannerUrl)
+              : editTab === 'user'
+              ? (userEditForm.bannerURL || bannerImageUri || userData?.bannerUrl)
+              : (bannerImageUri || userData?.bannerUrl)
+          }
+          initialStyle={
+            editTab === 'server'
+              ? (serverEditForm.displayNameStyle || userData?.serverProfiles?.[selectedServer?.id || '']?.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))
+              : editTab === 'user'
+              ? (userEditForm.displayNameStyle || userData?.userProfiles?.[selectedUser?.id || '']?.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))
+              : (editForm.displayNameStyle || (userData?.displayNameStyle as DisplayNameStyleConfig))
+          }
           onApply={(newStyle) => {
-            setEditForm((prev) => ({
-              ...prev,
-              displayNameStyle: newStyle,
-            }));
+            if (editTab === 'server') {
+              setServerEditForm((prev) => ({
+                ...prev,
+                displayNameStyle: newStyle,
+              }));
+            } else if (editTab === 'user') {
+              setUserEditForm((prev) => ({
+                ...prev,
+                displayNameStyle: newStyle,
+              }));
+            } else {
+              setEditForm((prev) => ({
+                ...prev,
+                displayNameStyle: newStyle,
+              }));
+            }
             setShowDisplayNameStyleModal(false);
           }}
           onClose={() => setShowDisplayNameStyleModal(false)}

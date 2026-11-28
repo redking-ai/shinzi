@@ -3181,8 +3181,21 @@ export default function Servers({
           ) : (
             channelMessages.map((msg: any, index: number) => {
               const profile = senderProfiles[msg.senderId];
-              const authorName = profile?.displayName || msg.senderName || 'User';
-              const avatar = profile?.avatarUrl || msg.senderAvatar;
+              const srvPersona = activeServer?.id
+                ? ((profile as any)?.serverProfiles?.[activeServer.id] ||
+                   (msg.senderId === currentUser?.uid
+                     ? (() => {
+                         try {
+                           return JSON.parse(localStorage.getItem(`shinzi_sp_${currentUser?.uid}_${activeServer.id}`) || 'null');
+                         } catch {
+                           return null;
+                         }
+                       })()
+                     : null))
+                : null;
+              const authorName = srvPersona?.nickname || profile?.displayName || msg.senderName || 'User';
+              const avatar = srvPersona?.photoURL || profile?.avatarUrl || msg.senderAvatar;
+              const authorStyle = srvPersona?.displayNameStyle || profile?.displayNameStyle;
               const resolvedImgUrl = resolveChannelAttachmentUrl(msg, assetFileMap);
 
               const previous = channelMessages[index - 1];
@@ -3267,8 +3280,8 @@ export default function Servers({
                                 {renderStyledDisplayName(
                                   cleanRawText(authorName),
                                   nameColor
-                                    ? { ...(profile?.displayNameStyle || {}), gradientCss: undefined }
-                                    : profile?.displayNameStyle
+                                    ? { ...(authorStyle || {}), gradientCss: undefined }
+                                    : authorStyle
                                 )}
                               </span>
                             );

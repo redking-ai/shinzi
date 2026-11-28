@@ -3469,14 +3469,27 @@ const handleSearchMessage = async (target: Rec) => {
     try {
       const usedStyles = getUsedStylesData(rawToSend);
 
+      const currentPersona = activeDmTargetUid
+        ? (profile?.userProfiles?.[activeDmTargetUid] ||
+           (typeof window !== 'undefined'
+             ? (() => {
+                 try {
+                   return JSON.parse(localStorage.getItem(`shinzi_up_${uid}_${activeDmTargetUid}`) || 'null');
+                 } catch {
+                   return null;
+                 }
+               })()
+             : null))
+        : null;
+
       const messageData: Rec = {
         type: 'text',
         text: textToSend,
         senderId: uid,
-        senderName: profile?.displayName || profile?.username || 'User',
+        senderName: currentPersona?.nickname || profile?.displayName || profile?.username || 'User',
         senderUsername: profile?.username || '',
-        senderPhotoURL: profile?.photoURL || '',
-        senderProfileAssetId: profile?.profileAssetId || '',
+        senderPhotoURL: currentPersona?.photoURL || profile?.photoURL || '',
+        senderProfileAssetId: currentPersona?.profileAssetId || profile?.profileAssetId || '',
         ...(usedStyles ? { styleData: usedStyles } : {}),
         createdAt: serverTimestamp(),
         editedAt: null,
@@ -5506,9 +5519,57 @@ const handleSearchMessage = async (target: Rec) => {
           : (item.senderId === activeDmTargetUid ? liveTargetProfile : null) || userLiveProfiles[item.senderId])
       : null;
 
+    // Resolve per-user persona in DM conversations
+    const userPersona = (() => {
+      if (!activeDmTargetUid) return null;
+      if (own) {
+        // I sent this message in DM with activeDmTargetUid: check my custom persona for them
+        return (
+          profile?.userProfiles?.[activeDmTargetUid] ||
+          (typeof window !== 'undefined'
+            ? (() => {
+                try {
+                  return JSON.parse(localStorage.getItem(`shinzi_up_${uid}_${activeDmTargetUid}`) || 'null');
+                } catch {
+                  return null;
+                }
+              })()
+            : null)
+        );
+      }
+      if (item.senderId === activeDmTargetUid) {
+        // The other user sent this in DM: check their custom persona for me (uid)
+        return uid ? authorProfile?.userProfiles?.[uid] : null;
+      }
+      return null;
+    })();
+
     const authorName = own
-      ? profile?.displayName || profile?.username || 'You'
-      : authorProfile?.displayName || authorProfile?.username || item.senderName || item.senderUsername || 'User';
+      ? userPersona?.nickname || profile?.displayName || profile?.username || 'You'
+      : userPersona?.nickname || authorProfile?.displayName || authorProfile?.username || item.senderName || item.senderUsername || 'User';
+
+    const authorStyle =
+      userPersona?.displayNameStyle ||
+      (own ? profile?.displayNameStyle : authorProfile?.displayNameStyle);
+
+    const authorPhoto =
+      userPersona?.photoURL ||
+      (own
+        ? (profile?.photoURL || item.senderPhotoURL)
+        : (authorProfile?.photoURL ||
+            userLiveAvatars[item.senderId] ||
+            (item.senderId === activeDmTargetUid
+              ? (liveTargetProfile?.photoURL || item.senderPhotoURL)
+              : (selectedConversation?.memberProfiles?.[item.senderId]?.photoURL || item.senderPhotoURL))));
+
+    const authorAssetId =
+      userPersona?.profileAssetId ||
+      (own
+        ? (profile?.profileAssetId || item.senderProfileAssetId)
+        : (authorProfile?.profileAssetId ||
+            (item.senderId === activeDmTargetUid
+              ? (liveTargetProfile?.profileAssetId || item.senderProfileAssetId)
+              : (selectedConversation?.memberProfiles?.[item.senderId]?.profileAssetId || item.senderProfileAssetId))));
 
     const mentionedMe =
       !own &&
@@ -5767,23 +5828,8 @@ const handleSearchMessage = async (target: Rec) => {
               <ChatMessageAvatar
                 uid={item.senderId}
                 name={authorName}
-                photoURL={
-                  item.senderId === uid
-                    ? (profile?.photoURL || item.senderPhotoURL)
-                    : (authorProfile?.photoURL ||
-                        userLiveAvatars[item.senderId] ||
-                        (item.senderId === activeDmTargetUid
-                          ? (liveTargetProfile?.photoURL || item.senderPhotoURL)
-                          : (selectedConversation?.memberProfiles?.[item.senderId]?.photoURL || item.senderPhotoURL)))
-                }
-                profileAssetId={
-                  item.senderId === uid
-                    ? (profile?.profileAssetId || item.senderProfileAssetId)
-                    : (authorProfile?.profileAssetId ||
-                        (item.senderId === activeDmTargetUid
-                          ? (liveTargetProfile?.profileAssetId || item.senderProfileAssetId)
-                          : (selectedConversation?.memberProfiles?.[item.senderId]?.profileAssetId || item.senderProfileAssetId)))
-                }
+                photoURL={authorPhoto}
+                profileAssetId={authorAssetId}
                 size={36}
               />
             </button>
@@ -5806,7 +5852,7 @@ const handleSearchMessage = async (target: Rec) => {
                   onDoubleClick={(event) => event.stopPropagation()}
                   aria-label={`Open ${authorName}'s profile`}
                 >
-                  {renderStyledDisplayName(cleanRawText(authorName), authorProfile?.displayNameStyle)}
+                  {renderStyledDisplayName(cleanRawText(authorName), authorStyle)}
                 </button>
                 <span className="shc-dc-timestamp">
                   {formatDiscordTimestamp(item.createdAt)}

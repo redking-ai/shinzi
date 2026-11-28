@@ -109,6 +109,29 @@ export default function OtherProfile({
   const [userData, setUserData] = useState<AnyRecord | null>(() => {
     return targetUid ? getCachedProfile(targetUid) : null;
   });
+
+  const effectivePersona = useMemo(() => {
+    if (!userData) return null;
+    if (serverContext?.server?.id && userData.serverProfiles?.[serverContext.server.id]) {
+      return userData.serverProfiles[serverContext.server.id];
+    }
+    if (currentUser?.uid && userData.userProfiles?.[currentUser.uid]) {
+      return userData.userProfiles[currentUser.uid];
+    }
+    if (currentUser?.uid === targetUid && targetUid) {
+      if (typeof window !== 'undefined') {
+        try {
+          const cached = localStorage.getItem(`shinzi_up_${currentUser.uid}_${targetUid}`);
+          if (cached) return JSON.parse(cached);
+        } catch {}
+      }
+    }
+    return null;
+  }, [userData, serverContext, currentUser, targetUid]);
+
+  const effectiveDisplayName = effectivePersona?.nickname || userData?.displayName || 'Shinzi User';
+  const effectiveStyle = effectivePersona?.displayNameStyle || userData?.displayNameStyle;
+  const effectiveBio = effectivePersona?.bio || userData?.bio;
   const [platformConnections, setPlatformConnections] = useState<Record<string, PlatformConnection>>({});
 
   useEffect(() => {
@@ -846,7 +869,7 @@ export default function OtherProfile({
 
           <div className="sh-identity-copy">
             <h2 style={{ color: serverEquippedTag?.color || (userData as any).displayNameColor || (userData as any).customColor || (userData as any).nameColor || undefined }}>
-              {renderStyledDisplayName(userData.displayName || 'Shinzi User', userData.displayNameStyle)}{' '}
+              {renderStyledDisplayName(effectiveDisplayName, effectiveStyle)}{' '}
               <span className="sh-beta-badge">
                 BETA
               </span>
@@ -1009,10 +1032,10 @@ export default function OtherProfile({
               );
             })()}
 
-            {userData.bio ? (
+            {effectiveBio ? (
               <div className="sh-info-card-section">
                 <h3 className="sh-info-card-label">Bio</h3>
-                <p className="sh-bio-text">{userData.bio}</p>
+                <p className="sh-bio-text">{effectiveBio}</p>
               </div>
             ) : null}
 
