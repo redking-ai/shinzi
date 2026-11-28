@@ -6,6 +6,7 @@ import {
   getDocs,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -991,17 +992,23 @@ useEffect(() => {
         updatedAt: serverTimestamp(),
       };
 
-      await updateDoc(doc(db, 'users', currentUser.uid), {
-        [`serverProfiles.${selectedServer.id}`]: persona,
-        updatedAt: serverTimestamp(),
-      });
-
       try {
         localStorage.setItem(
           `shinzi_sp_${currentUser.uid}_${selectedServer.id}`,
           JSON.stringify(persona)
         );
       } catch {}
+
+      await setDoc(
+        doc(db, 'users', currentUser.uid),
+        {
+          serverProfiles: {
+            [selectedServer.id]: persona,
+          },
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
 
       await loadProfile();
       setIsEditing(false);
@@ -1029,17 +1036,23 @@ useEffect(() => {
         updatedAt: serverTimestamp(),
       };
 
-      await updateDoc(doc(db, 'users', currentUser.uid), {
-        [`userProfiles.${selectedUser.id}`]: persona,
-        updatedAt: serverTimestamp(),
-      });
-
       try {
         localStorage.setItem(
           `shinzi_up_${currentUser.uid}_${selectedUser.id}`,
           JSON.stringify(persona)
         );
       } catch {}
+
+      await setDoc(
+        doc(db, 'users', currentUser.uid),
+        {
+          userProfiles: {
+            [selectedUser.id]: persona,
+          },
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
 
       await loadProfile();
       setIsEditing(false);
