@@ -87,6 +87,7 @@ export default {
         const providerFileId = typeof body.providerFileId === "string" ? body.providerFileId : "";
         const driveFolderId = typeof body.driveFolderId === "string" ? body.driveFolderId : "";
         const sizeBytes = typeof body.sizeBytes === "number" ? body.sizeBytes : 0;
+        const dataUriPreview = typeof body.dataUriPreview === "string" && body.dataUriPreview.startsWith("data:") ? body.dataUriPreview : "";
 
         if (providerFileId) {
           const extFromFileName = fileName.split(".").pop()?.toLowerCase() || "";
@@ -125,6 +126,7 @@ export default {
             mimeType,
             sizeBytes,
             mediaUrl,
+            dataUriPreview: dataUriPreview && dataUriPreview.length < 500000 ? dataUriPreview : null,
             version: 1,
             status: "active",
             createdAt: FieldValue.serverTimestamp(),
@@ -150,6 +152,7 @@ export default {
                 profileAssetId: finalAssetId,
                 photoURL: mediaUrl,
                 avatarDriveFileId: providerFileId,
+                dataUriPreview: dataUriPreview && dataUriPreview.length < 500000 ? dataUriPreview : null,
                 updatedAt: FieldValue.serverTimestamp(),
               };
 

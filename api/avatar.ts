@@ -275,6 +275,24 @@ export default {
         }
       }
 
+      // Check if asset has a direct dataUriPreview stored as backup
+      if (asset?.dataUriPreview && typeof asset.dataUriPreview === "string" && asset.dataUriPreview.startsWith("data:")) {
+        const [header, b64] = asset.dataUriPreview.split(",");
+        const mime = header.split(";")[0].replace("data:", "") || mimeType;
+        const buf = Buffer.from(b64, "base64");
+        if (isValidImageBuffer(buf)) {
+          avatarMemoryCache.set(targetAssetId, { buffer: buf, mimeType: mime });
+          return new Response(new Uint8Array(buf), {
+            headers: {
+              "Content-Type": mime,
+              "Cache-Control": "public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=86400, immutable",
+              "CDN-Cache-Control": "public, s-maxage=31536000",
+              "Access-Control-Allow-Origin": "*",
+            },
+          });
+        }
+      }
+
       if (!providerFileId) {
         return new Response("Provider file ID not found", { status: 404 });
       }
