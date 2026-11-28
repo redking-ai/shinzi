@@ -792,18 +792,21 @@ export default function OtherProfile({
                   loading="eager"
                   decoding="async"
                   onError={() => {
-                    const profileAsset = userData?.profileAssetId;
-                    if (profileAsset && !avatar.includes(String(profileAsset))) {
-                      setAvatar(`https://lh3.googleusercontent.com/d/${encodeURIComponent(String(profileAsset))}=s800`);
+                    const driveFileId = (userData as any)?.avatarDriveFileId;
+                    const driveUrl = driveFileId
+                      ? `https://lh3.googleusercontent.com/d/${encodeURIComponent(String(driveFileId))}=s800`
+                      : '';
+                    if (driveUrl && avatar !== driveUrl) {
+                      setAvatar(driveUrl);
                     } else if (typeof window !== 'undefined' && targetUid && localStorage.getItem(`shinzi_avatar_${targetUid}`)) {
                       const localAvatar = localStorage.getItem(`shinzi_avatar_${targetUid}`)!;
                       if (localAvatar && localAvatar !== avatar) {
                         setAvatar(localAvatar);
                         return;
                       }
-                      setAvatar(userData?.photoURL ? String(userData.photoURL) : '/icon-192.png');
+                      setAvatar('');
                     } else {
-                      setAvatar(userData?.photoURL ? String(userData.photoURL) : '/icon-192.png');
+                      setAvatar('');
                     }
                   }}
                 />

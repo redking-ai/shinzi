@@ -1184,6 +1184,13 @@ useEffect(() => {
         throw new Error('[Drive Upload] Google Drive upload completed without returning a file ID.');
       }
 
+      // Ensure Drive permissions are made public so direct Google CDN URLs load on any device
+      try {
+        await drive.makeFilePublic(uploadedFile.fileId);
+      } catch (pubErr) {
+        console.warn('[PROFILE] makeFilePublic warning:', pubErr);
+      }
+
       // Handle Per-Server profile upload
       if (editTab === 'server' && selectedServer) {
         const driveUrl = dataUriPreview || `https://lh3.googleusercontent.com/d/${uploadedFile.fileId}=s800`;
@@ -1300,18 +1307,18 @@ useEffect(() => {
 
       // 7. Delete old Drive file only after metadata API confirms the new image
       const fileIdToDelete = resData.oldDriveFileId || oldDriveFileId;
-      if (fileIdToDelete && fileIdToDelete !== uploadedFile.fileId) {
+      if (
+        fileIdToDelete &&
+        fileIdToDelete !== uploadedFile.fileId &&
+        fileIdToDelete !== (userData as any)?.avatarDriveFileId &&
+        fileIdToDelete !== (userData as any)?.bannerDriveFileId
+      ) {
         try {
           await drive.deleteFile(fileIdToDelete);
         } catch (delErr) {
           console.warn('[PROFILE] Old Drive file delete failed:', delErr);
         }
       }
-
-      // Background cleanup pass for any orphaned files in this folder
-      drive.cleanOldFiles(folderType, uploadedFile.fileId).catch((cleanErr) => {
-        console.warn('[PROFILE] Background cleanOldFiles error:', cleanErr);
-      });
 
     } catch (uploadErr) {
       console.error('[PROFILE] Media upload failed:', uploadErr);

@@ -268,59 +268,80 @@ export default {
       }
 
       const encryptedToken = tokenDoc.data()?.encryptedRefreshToken;
-      if (typeof encryptedToken !== "string") {
-        return new Response("Encrypted refresh token missing", { status: 404 });
-      }
-
       const clientId = process.env.GOOGLE_CLIENT_ID;
       const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
 
-      if (!clientId || !clientSecret) {
-        return new Response("Server Google OAuth configuration is missing", { status: 500 });
+      if (!encryptedToken || !clientId || !clientSecret) {
+        return Response.redirect(`https://lh3.googleusercontent.com/d/${encodeURIComponent(String(providerFileId))}=s800`, 302);
       }
 
-      const refreshToken = decryptRefreshToken(encryptedToken);
-
-      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: new URLSearchParams({
-          client_id: clientId,
-          client_secret: clientSecret,
-          refresh_token: refreshToken,
-          grant_type: "refresh_token",
-        }),
-      });
-
-      if (!tokenRes.ok) {
-        const errText = await tokenRes.text();
-        return new Response(`Failed to refresh Drive token: ${errText}`, { status: 502 });
-      }
-
-      const tokenData = await tokenRes.json();
-      const accessToken = tokenData.access_token;
-
-      if (!accessToken) {
-        return new Response("Failed to obtain access token", { status: 502 });
-      }
-
-      // Stream file directly from Google Drive API
-      const driveRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(providerFileId)}?alt=media`,
-        {
+      let accessToken: string | null = null;
+      try {
+        const refreshToken = decryptRefreshToken(encryptedToken);
+        const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+          method: "POST",
           headers: {
-            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/x-www-form-urlencoded",
           },
-        }
-      );
-
-      if (!driveRes.ok) {
-        const driveErr = await driveRes.text();
-        return new Response(`Failed to download Drive file: ${driveErr}`, {
-          status: driveRes.status,
+          body: new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            refresh_token: refreshToken,
+            grant_type: "refresh_token",
+          }),
         });
+
+        if (tokenRes.ok) {
+          const tokenData = await tokenRes.json();
+          accessToken = tokenData.access_token || null;
+        }
+      } catch (tokenErr) {
+        console.warn("Token refresh error in avatar API:", tokenErr);
+      }
+
+      let driveRes: Response | null = null;
+      if (accessToken) {
+        try {
+          driveRes = await fetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(providerFileId)}?alt=media`,
+            {
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+              },
+            }
+          );
+        } catch (fetchErr) {
+          console.warn("Drive API fetch error in avatar API:", fetchErr);
+        }
+      }
+
+      if (!driveRes || !driveRes.ok) {
+        // Fallback: Try public Google CDN URL
+        try {
+          const publicRes = await fetch(
+            `https://lh3.googleusercontent.com/d/${encodeURIComponent(providerFileId)}=s800`
+          );
+          if (publicRes.ok) {
+            const arrayBuffer = await publicRes.arrayBuffer();
+            const fullBuffer = Buffer.from(arrayBuffer);
+            if (fullBuffer.length > 0) {
+              avatarMemoryCache.set(targetAssetId, { buffer: fullBuffer, mimeType });
+              return new Response(new Uint8Array(fullBuffer), {
+                status: 200,
+                headers: {
+                  "Content-Type": publicRes.headers.get("content-type") || mimeType,
+                  "Content-Length": String(fullBuffer.length),
+                  "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
+                  "CDN-Cache-Control": "public, s-maxage=604800",
+                  "Access-Control-Allow-Origin": "*",
+                },
+              });
+            }
+          }
+        } catch {}
+
+        // Fallback gracefully to default avatar instead of returning broken 404/500 text
+        return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
       }
 
       const arrayBuffer = await driveRes.arrayBuffer();
