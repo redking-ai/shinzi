@@ -4,6 +4,24 @@ import { decryptRefreshToken } from "./_lib/driveOAuth.js";
 
 const avatarMemoryCache = new Map<string, { buffer: Buffer; mimeType: string }>();
 
+function isValidImageBuffer(buf: Buffer): boolean {
+  if (!buf || buf.length < 12) return false;
+  // JPEG
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  // PNG
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
+  // GIF
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return true;
+  // WebP: RIFF....WEBP
+  if (
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+  ) return true;
+  // MP4 / WebM
+  if (buf.length >= 8 && (buf.toString("ascii", 4, 8) === "ftyp" || buf.toString("ascii", 0, 4) === "webm")) return true;
+  return false;
+}
+
 function withTimeout<T>(promise: Promise<T>, ms = 2500): Promise<T> {
   return Promise.race([
     promise,
@@ -45,16 +63,20 @@ export default {
       // Instant RAM return if already assembled
       if (targetAssetId && avatarMemoryCache.has(targetAssetId)) {
         const cached = avatarMemoryCache.get(targetAssetId)!;
-        return new Response(new Uint8Array(cached.buffer), {
-          status: 200,
-          headers: {
-            "Content-Type": cached.mimeType,
-            "Content-Length": String(cached.buffer.length),
-            "Cache-Control": "public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=86400, immutable",
-            "CDN-Cache-Control": "public, s-maxage=31536000",
-            "Access-Control-Allow-Origin": "*",
-          },
-        });
+        if (isValidImageBuffer(cached.buffer)) {
+          return new Response(new Uint8Array(cached.buffer), {
+            status: 200,
+            headers: {
+              "Content-Type": cached.mimeType,
+              "Content-Length": String(cached.buffer.length),
+              "Cache-Control": "public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=86400, immutable",
+              "CDN-Cache-Control": "public, s-maxage=31536000",
+              "Access-Control-Allow-Origin": "*",
+            },
+          });
+        } else {
+          avatarMemoryCache.delete(targetAssetId);
+        }
       }
 
       if (!targetUid && username) {
@@ -77,16 +99,20 @@ export default {
 
       if (targetAssetId && avatarMemoryCache.has(targetAssetId)) {
         const cached = avatarMemoryCache.get(targetAssetId)!;
-        return new Response(new Uint8Array(cached.buffer), {
-          status: 200,
-          headers: {
-            "Content-Type": cached.mimeType,
-            "Content-Length": String(cached.buffer.length),
-            "Cache-Control": "public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=86400, immutable",
-            "CDN-Cache-Control": "public, s-maxage=31536000",
-            "Access-Control-Allow-Origin": "*",
-          },
-        });
+        if (isValidImageBuffer(cached.buffer)) {
+          return new Response(new Uint8Array(cached.buffer), {
+            status: 200,
+            headers: {
+              "Content-Type": cached.mimeType,
+              "Content-Length": String(cached.buffer.length),
+              "Cache-Control": "public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=86400, immutable",
+              "CDN-Cache-Control": "public, s-maxage=31536000",
+              "Access-Control-Allow-Origin": "*",
+            },
+          });
+        } else {
+          avatarMemoryCache.delete(targetAssetId);
+        }
       }
 
       if (!targetUid && !targetAssetId) {
@@ -326,7 +352,7 @@ export default {
           if (publicRes.ok && cType.toLowerCase().startsWith("image/")) {
             const arrayBuffer = await publicRes.arrayBuffer();
             const fullBuffer = Buffer.from(arrayBuffer);
-            if (fullBuffer.length > 0) {
+            if (fullBuffer.length > 0 && isValidImageBuffer(fullBuffer)) {
               avatarMemoryCache.set(targetAssetId, { buffer: fullBuffer, mimeType: cType });
               return new Response(new Uint8Array(fullBuffer), {
                 status: 200,
@@ -354,6 +380,9 @@ export default {
 
       const arrayBuffer = await driveRes.arrayBuffer();
       const fullBuffer = Buffer.from(arrayBuffer);
+      if (!isValidImageBuffer(fullBuffer)) {
+        return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+      }
       const totalLength = fullBuffer.length;
       const rangeHeader = request.headers.get("Range") || request.headers.get("range");
 
@@ -395,16 +424,20 @@ export default {
       console.error("Avatar endpoint error:", e);
       if (targetAssetId && avatarMemoryCache.has(targetAssetId)) {
         const cached = avatarMemoryCache.get(targetAssetId)!;
-        return new Response(new Uint8Array(cached.buffer), {
-          status: 200,
-          headers: {
-            "Content-Type": cached.mimeType,
-            "Content-Length": String(cached.buffer.length),
-            "Cache-Control": "public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=86400, immutable",
-            "CDN-Cache-Control": "public, s-maxage=31536000",
-            "Access-Control-Allow-Origin": "*",
-          },
-        });
+        if (isValidImageBuffer(cached.buffer)) {
+          return new Response(new Uint8Array(cached.buffer), {
+            status: 200,
+            headers: {
+              "Content-Type": cached.mimeType,
+              "Content-Length": String(cached.buffer.length),
+              "Cache-Control": "public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=86400, immutable",
+              "CDN-Cache-Control": "public, s-maxage=31536000",
+              "Access-Control-Allow-Origin": "*",
+            },
+          });
+        } else {
+          avatarMemoryCache.delete(targetAssetId);
+        }
       }
       return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
     }
