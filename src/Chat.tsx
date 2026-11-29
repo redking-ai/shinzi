@@ -2156,12 +2156,16 @@ export default function Chat({ onNavigate }: ChatProps) {
   }, [activeDmTargetUid]);
 
   useEffect(() => {
-    if (!conversations || conversations.length === 0 || !uid) return;
+    if (!uid) return;
 
-    const directOtherUids = conversations
+    const friendUids = (friends || []).map((f) => f.id || f.uid);
+    const convUids = (conversations || [])
       .filter((c) => c.type !== 'group')
-      .map((c) => otherMemberId(c))
-      .filter((id) => Boolean(id) && !presenceUnsubsRef.current.has(id));
+      .map((c) => otherMemberId(c));
+
+    const directOtherUids = Array.from(
+      new Set([...convUids, ...friendUids])
+    ).filter((id) => Boolean(id) && id !== uid && !presenceUnsubsRef.current.has(id));
 
     if (directOtherUids.length === 0) return;
 
@@ -2185,6 +2189,15 @@ export default function Chat({ onNavigate }: ChatProps) {
             if (snap.exists()) {
               const udata = snap.data() as Rec;
               setUserLiveProfiles((prev) => ({ ...prev, [targetId]: udata }));
+              if (udata?.note) {
+                try {
+                  localStorage.setItem(`shinzi_note_${targetId}`, JSON.stringify(udata.note));
+                } catch {}
+              } else {
+                try {
+                  localStorage.removeItem(`shinzi_note_${targetId}`);
+                } catch {}
+              }
               if (udata?.onlineStatusMode || udata?.lastSeen) {
                 setUserLivePresence((prev) => ({ ...prev, [targetId]: { ...prev[targetId], ...udata } }));
               }
@@ -2202,7 +2215,7 @@ export default function Chat({ onNavigate }: ChatProps) {
                 } catch {}
               }
               const liveName = udata.displayName || udata.username;
-              if (liveName) {
+              if (liveName && conversations) {
                 conversations.forEach((conv) => {
                   if (
                     conv.memberProfiles?.[targetId]?.displayName &&
@@ -2225,7 +2238,7 @@ export default function Chat({ onNavigate }: ChatProps) {
         console.warn('Error setting onSnapshot for user:', err);
       }
     });
-  }, [conversations, uid, otherMemberId]);
+  }, [conversations, friends, uid, otherMemberId]);
 
   useEffect(() => {
     const fromMessages = (messages || []).map((m) => m.senderId);
@@ -2519,17 +2532,19 @@ export default function Chat({ onNavigate }: ChatProps) {
   }, [conversations, sentDMRequests, dmRequests, chatFilter, uid, me, profile]);
 
   const noteFriends: NoteFriendItem[] = useMemo(() => {
-    return (friends || []).map((f) => {
-      const live = userLiveProfiles[f.id];
-      return {
-        id: f.id,
-        displayName: live?.displayName || f.displayName || 'Friend',
-        username: live?.username || f.username,
-        photoURL: userLiveAvatars[f.id] || live?.photoURL || f.photoURL,
-        profileAssetId: live?.profileAssetId || f.profileAssetId,
-        note: (live?.note || f.note || null) as any,
-      };
-    });
+    return (friends || [])
+      .map((f) => {
+        const live = userLiveProfiles[f.id];
+        return {
+          id: f.id,
+          displayName: live?.displayName || f.displayName || live?.username || f.username || '',
+          username: live?.username || f.username,
+          photoURL: userLiveAvatars[f.id] || live?.photoURL || f.photoURL,
+          profileAssetId: live?.profileAssetId || f.profileAssetId,
+          note: (live?.note || f.note || null) as any,
+        };
+      })
+      .filter((f) => Boolean(f.id && f.displayName));
   }, [friends, userLiveProfiles, userLiveAvatars]);
 
   // ----------------------------------------------------------

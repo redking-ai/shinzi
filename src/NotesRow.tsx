@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Plus, Music } from 'lucide-react';
+import { doc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
+import { db } from './firebaseConfig';
 import { UserNote, NoteSong, noteAudioService, NoteAudioState } from './noteAudioService';
 import NoteModal from './NoteModal';
+import NoteDetailSheet from './NoteDetailSheet';
 import './NotesRow.css';
 
 export interface NoteFriendItem {
@@ -27,6 +30,14 @@ interface NotesRowProps {
   onOpenDm?: (uid: string) => void;
 }
 
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return (name[0] || 'U').toUpperCase();
+}
+
 export default function NotesRow({
   currentUser,
   friends,
@@ -34,6 +45,17 @@ export default function NotesRow({
   onOpenDm,
 }: NotesRowProps) {
   const [showNoteModal, setShowNoteModal] = useState(false);
+  const [modalInitialNote, setModalInitialNote] = useState<UserNote | null>(null);
+
+  // Note Detail Sheet state
+  const [detailSheet, setDetailSheet] = useState<{
+    isOwn: boolean;
+    authorUid: string;
+    authorName: string;
+    authorPhoto?: string;
+    note: UserNote;
+  } | null>(null);
+
   const [selfNote, setSelfNote] = useState<UserNote | null>(() => {
     if (!currentUser?.uid) return null;
     if (typeof window !== 'undefined') {
@@ -56,11 +78,15 @@ export default function NotesRow({
 
   // Update selfNote if currentUser.note changes
   useEffect(() => {
-    if (currentUser?.note) {
+    if (currentUser?.note !== undefined) {
       setSelfNote(currentUser.note);
-      if (typeof window !== 'undefined' && currentUser.uid) {
+      if (typeof window !== 'undefined' && currentUser?.uid) {
         try {
-          localStorage.setItem(`shinzi_note_${currentUser.uid}`, JSON.stringify(currentUser.note));
+          if (currentUser.note) {
+            localStorage.setItem(`shinzi_note_${currentUser.uid}`, JSON.stringify(currentUser.note));
+          } else {
+            localStorage.removeItem(`shinzi_note_${currentUser.uid}`);
+          }
         } catch {}
       }
     }
@@ -78,7 +104,6 @@ export default function NotesRow({
     const withoutNotes: NoteFriendItem[] = [];
 
     friends.forEach((f) => {
-      // Also check local cache for friend's note if not attached yet
       let note = f.note;
       if (!note && typeof window !== 'undefined') {
         try {
@@ -99,14 +124,33 @@ export default function NotesRow({
 
   const handleSelfBubbleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setShowNoteModal(true);
+    if (isNoteValid(selfNote)) {
+      // Open Note Detail Sheet (IMG-20261129-WA0000)
+      setDetailSheet({
+        isOwn: true,
+        authorUid: currentUser!.uid,
+        authorName: currentUser!.displayName || currentUser!.username || 'You',
+        authorPhoto: currentUser!.photoURL,
+        note: selfNote!,
+      });
+    } else {
+      // Open Note Creator directly
+      setModalInitialNote(null);
+      setShowNoteModal(true);
+    }
   };
 
   const handleFriendClick = (friend: NoteFriendItem, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (isNoteValid(friend.note) && friend.note?.song) {
-      // Toggle 30s playback
-      noteAudioService.playSnippet(friend.note.song, `note_${friend.id}`);
+    if (isNoteValid(friend.note)) {
+      // Open Note Detail Sheet
+      setDetailSheet({
+        isOwn: false,
+        authorUid: friend.id,
+        authorName: friend.displayName || friend.username || 'Friend',
+        authorPhoto: friend.photoURL,
+        note: friend.note!,
+      });
     } else if (onOpenUserProfile) {
       onOpenUserProfile(friend.id);
     } else if (onOpenDm) {
@@ -117,6 +161,24 @@ export default function NotesRow({
   const handleSongPillClick = (song: NoteSong, noteKey: string, e: React.MouseEvent) => {
     e.stopPropagation();
     noteAudioService.playSnippet(song, noteKey);
+  };
+
+  const handleDeleteSelfNote = async () => {
+    if (!currentUser?.uid) return;
+    try {
+      setSelfNote(null);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.removeItem(`shinzi_note_${currentUser.uid}`);
+        } catch {}
+      }
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        note: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (e) {
+      console.warn('Failed to delete note:', e);
+    }
   };
 
   if (!currentUser?.uid) return null;
@@ -131,7 +193,7 @@ export default function NotesRow({
         <div
           className="sh-note-user-bubble"
           onClick={handleSelfBubbleClick}
-          title={validSelfNote ? 'Edit your note' : "What's on your mind today?"}
+          title={validSelfNote ? 'View your note' : "What's on your mind today?"}
         >
           <div className="sh-note-thought-wrap">
             {validSelfNote ? (
@@ -166,23 +228,23 @@ export default function NotesRow({
                 <div className="sh-note-dot-sm" />
                 <div className="sh-note-dot-xs" />
               </>
-            ) : (
-              <div className="sh-note-thought-empty">
-                <span className="sh-note-plus-icon">+</span>
-                <span>Note...</span>
-              </div>
-            )}
+            ) : null /* Removed upper bubble (+ Note...) when no note as requested */}
           </div>
 
           <div className={`sh-note-avatar-box ${isSelfPlaying ? 'is-playing' : ''}`}>
-            <img
-              src={currentUser.photoURL || '/icon-192.png'}
-              alt="You"
-              className="sh-note-avatar-img"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = '/icon-192.png';
-              }}
-            />
+            {currentUser.photoURL ? (
+              <img
+                src={currentUser.photoURL}
+                alt="You"
+                className="sh-note-avatar-img"
+                onError={(e) => {
+                  (e.target as HTMLElement).style.display = 'none';
+                }}
+              />
+            ) : null}
+            <div className="sh-note-fallback-circle" aria-hidden="true">
+              {initials(currentUser.displayName || currentUser.username || 'You')}
+            </div>
             {!validSelfNote && (
               <div className="sh-note-self-plus-badge">
                 <Plus size={11} strokeWidth={3} />
@@ -241,14 +303,19 @@ export default function NotesRow({
               </div>
 
               <div className={`sh-note-avatar-box ${isFriendPlaying ? 'is-playing' : ''}`}>
-                <img
-                  src={friend.photoURL || '/icon-192.png'}
-                  alt={friend.displayName}
-                  className="sh-note-avatar-img"
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).src = '/icon-192.png';
-                  }}
-                />
+                {friend.photoURL ? (
+                  <img
+                    src={friend.photoURL}
+                    alt={friend.displayName}
+                    className="sh-note-avatar-img"
+                    onError={(e) => {
+                      (e.target as HTMLElement).style.display = 'none';
+                    }}
+                  />
+                ) : null}
+                <div className="sh-note-fallback-circle" aria-hidden="true">
+                  {initials(friend.displayName || friend.username || 'U')}
+                </div>
               </div>
 
               <span className="sh-note-username">
@@ -259,12 +326,42 @@ export default function NotesRow({
         })}
       </div>
 
-      {/* Note Creator Modal */}
+      {/* Note Detail Sheet (IMG-20261129-WA0000) */}
+      {detailSheet && (
+        <NoteDetailSheet
+          isOwnNote={detailSheet.isOwn}
+          authorUid={detailSheet.authorUid}
+          authorName={detailSheet.authorName}
+          authorPhoto={detailSheet.authorPhoto}
+          note={detailSheet.note}
+          onClose={() => setDetailSheet(null)}
+          onEditNote={() => {
+            setDetailSheet(null);
+            setModalInitialNote(detailSheet.note);
+            setShowNoteModal(true);
+          }}
+          onNewNote={() => {
+            setDetailSheet(null);
+            setModalInitialNote(null);
+            setShowNoteModal(true);
+          }}
+          onDeleteNote={() => {
+            setDetailSheet(null);
+            handleDeleteSelfNote();
+          }}
+          onOpenChat={(targetUid) => {
+            setDetailSheet(null);
+            if (onOpenDm) onOpenDm(targetUid);
+          }}
+        />
+      )}
+
+      {/* Note Creator/Editor Modal */}
       {showNoteModal && (
         <NoteModal
           currentUserUid={currentUser.uid}
           avatarUrl={currentUser.photoURL}
-          initialNote={validSelfNote}
+          initialNote={modalInitialNote}
           onClose={() => setShowNoteModal(false)}
           onSaved={(savedNote) => {
             setSelfNote(savedNote);

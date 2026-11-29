@@ -1,0 +1,188 @@
+/* Note Detail Sheet Styles (IMG-20261129-WA0000) */
+
+.sh-note-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  animation: shNoteSheetFade 0.2s ease-out;
+}
+
+@keyframes shNoteSheetFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.sh-note-sheet-container {
+  background: #1c1d22;
+  border-top-left-radius: 28px;
+  border-top-right-radius: 28px;
+  padding: 12px 24px 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.6);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  animation: shNoteSheetSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  box-sizing: border-box;
+  max-width: 500px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+@keyframes shNoteSheetSlideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+.sh-note-sheet-drag {
+  width: 40px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+  margin-bottom: 20px;
+}
+
+.sh-note-sheet-avatar-wrap {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  overflow: hidden;
+  margin-bottom: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.15);
+  background: #2b2d31;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.sh-note-sheet-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sh-note-sheet-fallback-letter {
+  font-size: 26px;
+  font-weight: 700;
+  color: #5865f2;
+}
+
+/* Song pill in note detail */
+.sh-note-sheet-song-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 6px 14px;
+  margin-bottom: 14px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+  max-width: 90%;
+  box-sizing: border-box;
+}
+
+.sh-note-sheet-song-pill:active {
+  transform: scale(0.96);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.sh-note-sheet-song-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Full Note text */
+.sh-note-sheet-text {
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+  text-align: center;
+  line-height: 1.4;
+  margin-bottom: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-width: 95%;
+}
+
+.sh-note-sheet-subtitle {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.45);
+  margin-bottom: 24px;
+}
+
+/* Actions in sheet */
+.sh-note-sheet-actions {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 10px;
+}
+
+.sh-note-sheet-primary-btn {
+  background: #3897f0;
+  color: #ffffff;
+  border: none;
+  border-radius: 24px;
+  padding: 13px 20px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  text-align: center;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.sh-note-sheet-primary-btn:active {
+  transform: scale(0.98);
+  opacity: 0.9;
+}
+
+.sh-note-sheet-secondary-btn {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 24px;
+  padding: 12px 20px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  text-align: center;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.sh-note-sheet-secondary-btn:active {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.sh-note-sheet-danger-btn {
+  background: transparent;
+  color: #ff5b5b;
+  border: none;
+  padding: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.sh-note-sheet-danger-btn:active {
+  opacity: 0.7;
+}

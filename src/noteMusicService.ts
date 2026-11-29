@@ -7,69 +7,34 @@ export interface MusicSearchResult {
   durationSeconds?: number;
 }
 
-const DEFAULT_POPULAR_TRACKS: MusicSearchResult[] = [
-  {
-    id: "gset79KMmt0",
-    title: "Sia - Snowman",
-    artist: "Sia",
-    thumbnail: "https://i.ytimg.com/vi/gset79KMmt0/hqdefault.jpg",
-    duration: "2:46",
-    durationSeconds: 166,
-  },
-  {
-    id: "UxxajLWwzqY",
-    title: "SPECIALZ",
-    artist: "King Gnu",
-    thumbnail: "https://img.youtube.com/vi/UxxajLWwzqY/0.jpg",
-    duration: "3:01",
-    durationSeconds: 181,
-  },
-  {
-    id: "7aMOurgDB-o",
-    title: "Unravel",
-    artist: "TK from Ling tosite sigure",
-    thumbnail: "https://img.youtube.com/vi/7aMOurgDB-o/0.jpg",
-    duration: "3:58",
-    durationSeconds: 238,
-  },
-  {
-    id: "60ItHLz5WEA",
-    title: "Faded",
-    artist: "Alan Walker",
-    thumbnail: "https://img.youtube.com/vi/60ItHLz5WEA/0.jpg",
-    duration: "3:32",
-    durationSeconds: 212,
-  },
-  {
-    id: "lz157kuOMC8",
-    title: "Live Another Day",
-    artist: "KORDHELL",
-    thumbnail: "https://img.youtube.com/vi/lz157kuOMC8/0.jpg",
-    duration: "2:14",
-    durationSeconds: 134,
-  },
-  {
-    id: "w-sQRS-Lc9k",
-    title: "Murder In My Mind",
-    artist: "KORDHELL",
-    thumbnail: "https://img.youtube.com/vi/w-sQRS-Lc9k/0.jpg",
-    duration: "2:25",
-    durationSeconds: 145,
-  },
-  {
-    id: "jfKfPfyJRdk",
-    title: "lofi hip hop radio - beats to relax/study to",
-    artist: "Lofi Girl",
-    thumbnail: "https://img.youtube.com/vi/jfKfPfyJRdk/0.jpg",
-    duration: "3:30",
-    durationSeconds: 210,
-  },
-];
+const RECENTS_KEY = 'shinzi_music_recents';
+
+export function getRecentSearches(): MusicSearchResult[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(RECENTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+export function saveRecentSearch(track: MusicSearchResult) {
+  if (typeof window === 'undefined' || !track?.id) return;
+  try {
+    const recents = getRecentSearches().filter((t) => t.id !== track.id);
+    recents.unshift(track);
+    localStorage.setItem(RECENTS_KEY, JSON.stringify(recents.slice(0, 15)));
+  } catch {}
+}
 
 export async function searchMusic(query: string): Promise<MusicSearchResult[]> {
   const trimmed = query.trim();
   if (!trimmed) {
-    return DEFAULT_POPULAR_TRACKS;
+    // Return recent searches when query is empty (no hardcoded tracks)
+    return getRecentSearches();
   }
 
   // 1. Try Render backend first
@@ -150,11 +115,7 @@ export async function searchMusic(query: string): Promise<MusicSearchResult[]> {
     console.warn('Vercel proxy music search failed:', err);
   }
 
-  // 3. Fallback to local default tracks filtered
-  return DEFAULT_POPULAR_TRACKS.filter((t) =>
-    t.title.toLowerCase().includes(trimmed.toLowerCase()) ||
-    t.artist.toLowerCase().includes(trimmed.toLowerCase())
-  );
+  return [];
 }
 
 function cleanMusicTitle(raw: string): string {

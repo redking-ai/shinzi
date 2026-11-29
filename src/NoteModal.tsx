@@ -1,17 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Music,
   ArrowRight,
   Play,
-  Pause,
   Sliders,
   Search,
 } from 'lucide-react';
 import { doc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { NoteSong, UserNote, noteAudioService } from './noteAudioService';
-import { searchMusic, MusicSearchResult } from './noteMusicService';
+import { searchMusic, saveRecentSearch, getRecentSearches, MusicSearchResult } from './noteMusicService';
 import './NoteModal.css';
 
 interface NoteModalProps {
@@ -21,6 +20,12 @@ interface NoteModalProps {
   onClose: () => void;
   onSaved: (note: UserNote | null) => void;
 }
+
+// Generate static simulated waveform bar heights
+const WAVEFORM_HEIGHTS = [
+  12, 18, 24, 16, 28, 22, 14, 30, 26, 18, 32, 20, 16, 28, 22, 34, 18, 24, 30,
+  16, 20, 28, 22, 32, 26, 18, 14, 22, 30, 24, 18, 26, 20, 14, 18, 24, 16, 20,
+];
 
 export default function NoteModal({
   currentUserUid,
@@ -36,7 +41,7 @@ export default function NoteModal({
   // Music search state
   const [showMusicSearch, setShowMusicSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<MusicSearchResult[]>([]);
+  const [searchResults, setSearchResults] = useState<MusicSearchResult[]>(() => getRecentSearches());
   const [searching, setSearching] = useState(false);
   const [activePreviewSong, setActivePreviewSong] = useState<MusicSearchResult | null>(null);
 
@@ -47,6 +52,8 @@ export default function NoteModal({
 
   // Audio player state
   const [audioState, setAudioState] = useState(noteAudioService.getState());
+  const waveformRef = useRef<HTMLDivElement>(null);
+  const isDraggingScrubber = useRef(false);
 
   useEffect(() => {
     const unsub = noteAudioService.subscribe((state) => {
@@ -58,6 +65,13 @@ export default function NoteModal({
   // Search trigger with debounce
   useEffect(() => {
     if (!showMusicSearch) return;
+
+    if (!searchQuery.trim()) {
+      setSearchResults(getRecentSearches());
+      setSearching(false);
+      return;
+    }
+
     let isCancelled = false;
     setSearching(true);
 
@@ -72,7 +86,7 @@ export default function NoteModal({
       } finally {
         if (!isCancelled) setSearching(false);
       }
-    }, searchQuery ? 400 : 0);
+    }, 400);
 
     return () => {
       isCancelled = true;
@@ -112,7 +126,6 @@ export default function NoteModal({
       handleClose();
     } catch (err) {
       console.error('Failed to share note:', err);
-      // Still persist locally
       onSaved(newNote);
       handleClose();
     } finally {
@@ -148,6 +161,7 @@ export default function NoteModal({
   // Previewing song in search list
   const handleSelectTrackForPreview = (track: MusicSearchResult) => {
     setActivePreviewSong(track);
+    saveRecentSearch(track);
     noteAudioService.playSnippet(
       {
         id: track.id,
@@ -179,6 +193,7 @@ export default function NoteModal({
   // Open 30s scrubber
   const handleProceedToScrubber = (track: MusicSearchResult) => {
     setScrubbingSong(track);
+    saveRecentSearch(track);
     setStartSeconds(0);
     setShowScrubber(true);
     // Audition the 30-second start
@@ -195,23 +210,42 @@ export default function NoteModal({
     );
   };
 
-  // Slider change in scrubber
-  const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const newStart = Number(e.target.value);
+  const updateScrubberFromClientX = (clientX: number) => {
+    if (!waveformRef.current || !scrubbingSong) return;
+    const rect = waveformRef.current.getBoundingClientRect();
+    const clickX = Math.max(0, Math.min(rect.width, clientX - rect.left));
+    const ratio = clickX / rect.width;
+    const totalSec = scrubbingSong.durationSeconds || 180;
+    const maxStart = Math.max(1, totalSec - 30);
+    const newStart = Math.round(ratio * maxStart);
+
     setStartSeconds(newStart);
-    if (scrubbingSong) {
-      noteAudioService.playSnippet(
-        {
-          id: scrubbingSong.id,
-          title: scrubbingSong.title,
-          artist: scrubbingSong.artist,
-          thumbnail: scrubbingSong.thumbnail,
-          startSeconds: newStart,
-          duration: 30,
-        },
-        `scrubber_${scrubbingSong.id}`
-      );
-    }
+    noteAudioService.playSnippet(
+      {
+        id: scrubbingSong.id,
+        title: scrubbingSong.title,
+        artist: scrubbingSong.artist,
+        thumbnail: scrubbingSong.thumbnail,
+        startSeconds: newStart,
+        duration: 30,
+      },
+      `scrubber_${scrubbingSong.id}`
+    );
+  };
+
+  const handleWaveformPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    isDraggingScrubber.current = true;
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+    updateScrubberFromClientX(e.clientX);
+  };
+
+  const handleWaveformPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingScrubber.current) return;
+    updateScrubberFromClientX(e.clientX);
+  };
+
+  const handleWaveformPointerUp = () => {
+    isDraggingScrubber.current = false;
   };
 
   const handleDoneScrubber = () => {
@@ -230,13 +264,18 @@ export default function NoteModal({
     setActivePreviewSong(null);
   };
 
-  const formatSeconds = (sec: number) => {
-    const mins = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${mins}:${String(s).padStart(2, '0')}`;
-  };
-
   const canShare = Boolean(noteText.trim() || selectedSong);
+
+  // Calculation for 30s selection window position
+  const totalDuration = scrubbingSong?.durationSeconds || 180;
+  const maxStart = Math.max(1, totalDuration - 30);
+  const windowWidthPercent = Math.min(35, Math.max(22, (30 / totalDuration) * 100));
+  const windowLeftPercent = (startSeconds / maxStart) * (100 - windowWidthPercent);
+
+  const isScrubberPlaying =
+    audioState.isPlaying &&
+    scrubbingSong &&
+    audioState.activeNoteId === `scrubber_${scrubbingSong.id}`;
 
   return (
     <div className="sh-note-modal-overlay">
@@ -401,8 +440,10 @@ export default function NoteModal({
                   Searching tracks...
                 </div>
               ) : searchResults.length === 0 ? (
-                <div style={{ textAlign: 'center', color: '#888', padding: '30px 0' }}>
-                  No tracks found.
+                <div style={{ textAlign: 'center', color: '#888', padding: '30px 16px', lineHeight: 1.5 }}>
+                  {!searchQuery.trim()
+                    ? "You haven't searched anything, try searching a song"
+                    : "No tracks found."}
                 </div>
               ) : (
                 searchResults.map((track) => (
@@ -454,9 +495,9 @@ export default function NoteModal({
                     onClick={togglePreviewPlay}
                   >
                     {audioState.isPlaying && audioState.activeNoteId === `preview_${activePreviewSong.id}` ? (
-                      <Pause size={22} />
+                      <div className="sh-scrubber-stop-icon" style={{ background: '#fff' }} />
                     ) : (
-                      <Play size={22} />
+                      <Play size={22} fill="#fff" />
                     )}
                   </button>
 
@@ -503,30 +544,71 @@ export default function NoteModal({
               <span className="sh-scrubber-artist">{scrubbingSong.artist}</span>
             </div>
 
-            {/* Scrubber slider and play toggle */}
+            {/* Timeline dots indicator (IMG-20261129-WA0007) */}
+            <div className="sh-scrubber-timeline-bar">
+              <div
+                className="sh-scrubber-timeline-progress"
+                style={{
+                  left: `${(startSeconds / maxStart) * 85}%`,
+                  width: `${windowWidthPercent}%`,
+                }}
+              />
+              <div
+                className="sh-scrubber-timeline-dot"
+                style={{ left: `${(startSeconds / maxStart) * 85}%` }}
+              />
+              <div
+                className="sh-scrubber-timeline-dot"
+                style={{ left: `${(startSeconds / maxStart) * 85 + windowWidthPercent}%` }}
+              />
+            </div>
+
+            {/* Scrubber waveform container and play/stop toggle (IMG-20261129-WA0007) */}
             <div className="sh-scrubber-controls-row">
-              <div className="sh-scrubber-slider-wrap">
-                <input
-                  type="range"
-                  className="sh-scrubber-slider"
-                  min={0}
-                  max={Math.max(1, (scrubbingSong.durationSeconds || 180) - 30)}
-                  step={1}
-                  value={startSeconds}
-                  onChange={handleSliderChange}
-                />
-                <div className="sh-scrubber-time-row">
-                  <span>{formatSeconds(startSeconds)}</span>
-                  <span>{formatSeconds(startSeconds + 30)}</span>
+              <div
+                ref={waveformRef}
+                className="sh-scrubber-waveform-container"
+                onPointerDown={handleWaveformPointerDown}
+                onPointerMove={handleWaveformPointerMove}
+                onPointerUp={handleWaveformPointerUp}
+              >
+                {/* Background static waveform bars */}
+                <div className="sh-scrubber-waveform-bars">
+                  {WAVEFORM_HEIGHTS.map((h, idx) => (
+                    <span
+                      key={idx}
+                      className="sh-scrubber-bar"
+                      style={{ height: `${h}px` }}
+                    />
+                  ))}
+                </div>
+
+                {/* 30-Second Drag Selection Window (IMG-20261129-WA0007) */}
+                <div
+                  className="sh-scrubber-window"
+                  style={{
+                    left: `${windowLeftPercent}%`,
+                    width: `${windowWidthPercent}%`,
+                  }}
+                >
+                  <div className="sh-scrubber-window-indicator" />
+                  <div className="sh-scrubber-window-bars">
+                    <span className="sh-scrubber-window-bar" style={{ height: '14px' }} />
+                    <span className="sh-scrubber-window-bar" style={{ height: '22px' }} />
+                    <span className="sh-scrubber-window-bar center-accent" style={{ height: '26px' }} />
+                    <span className="sh-scrubber-window-bar" style={{ height: '20px' }} />
+                    <span className="sh-scrubber-window-bar" style={{ height: '14px' }} />
+                  </div>
                 </div>
               </div>
 
+              {/* Circular play/stop toggle button on the right */}
               <button
                 type="button"
                 className="sh-scrubber-play-toggle"
                 onClick={() => {
-                  if (audioState.isPlaying && audioState.activeNoteId === `scrubber_${scrubbingSong.id}`) {
-                    noteAudioService.pauseSnippet();
+                  if (isScrubberPlaying) {
+                    noteAudioService.stopSnippet();
                   } else {
                     noteAudioService.playSnippet(
                       {
@@ -541,9 +623,10 @@ export default function NoteModal({
                     );
                   }
                 }}
+                title={isScrubberPlaying ? 'Stop' : 'Play'}
               >
-                {audioState.isPlaying && audioState.activeNoteId === `scrubber_${scrubbingSong.id}` ? (
-                  <Pause size={20} fill="#000" />
+                {isScrubberPlaying ? (
+                  <div className="sh-scrubber-stop-icon" />
                 ) : (
                   <Play size={20} fill="#000" />
                 )}
