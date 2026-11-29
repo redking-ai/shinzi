@@ -7,7 +7,7 @@ import {
   Sliders,
   Search,
 } from 'lucide-react';
-import { doc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
+import { doc, updateDoc, setDoc, deleteDoc, deleteField, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { NoteSong, UserNote, noteAudioService } from './noteAudioService';
 import { searchMusic, saveRecentSearch, getRecentSearches, MusicSearchResult } from './noteMusicService';
@@ -103,9 +103,18 @@ export default function NoteModal({
     if (!noteText.trim() && !selectedSong) return;
     setSaving(true);
 
+    const cleanSong = selectedSong ? {
+      id: String(selectedSong.id || ''),
+      title: String(selectedSong.title || ''),
+      artist: String(selectedSong.artist || ''),
+      thumbnail: String(selectedSong.thumbnail || ''),
+      startSeconds: Number(selectedSong.startSeconds) || 0,
+      duration: 30,
+    } : null;
+
     const newNote: UserNote = {
       text: noteText.trim(),
-      song: selectedSong || null,
+      ...(cleanSong ? { song: cleanSong } : {}),
       createdAt: Date.now(),
       expiresAt: Date.now() + 24 * 60 * 60 * 1000,
     };
@@ -117,9 +126,19 @@ export default function NoteModal({
         } catch {}
       }
 
-      await updateDoc(doc(db, 'users', currentUserUid), {
-        note: newNote,
-        updatedAt: serverTimestamp(),
+      // 1. Write to dedicated notes collection
+      await setDoc(doc(db, 'notes', currentUserUid), newNote);
+
+      // 2. Also write to users doc with merge: true
+      await setDoc(
+        doc(db, 'users', currentUserUid),
+        {
+          note: newNote,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ).catch((err) => {
+        console.warn('Fallback users note write warning:', err);
       });
 
       onSaved(newNote);
@@ -142,10 +161,11 @@ export default function NoteModal({
         } catch {}
       }
 
+      await deleteDoc(doc(db, 'notes', currentUserUid)).catch(() => {});
       await updateDoc(doc(db, 'users', currentUserUid), {
         note: deleteField(),
         updatedAt: serverTimestamp(),
-      });
+      }).catch(() => {});
 
       onSaved(null);
       handleClose();
@@ -475,7 +495,11 @@ export default function NoteModal({
 
             {/* Bottom floating player bar when a song is tapped (IMG-20261129-WA0006) */}
             {activePreviewSong && (
-              <div className="sh-music-bottom-bar">
+              <div
+                className="sh-music-bottom-bar"
+                onClick={() => handleProceedToScrubber(activePreviewSong)}
+                style={{ cursor: 'pointer' }}
+              >
                 <div className="sh-music-bar-left">
                   <img
                     src={activePreviewSong.thumbnail}
@@ -492,7 +516,10 @@ export default function NoteModal({
                   <button
                     type="button"
                     className="sh-music-bar-play-btn"
-                    onClick={togglePreviewPlay}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      togglePreviewPlay();
+                    }}
                   >
                     {audioState.isPlaying && audioState.activeNoteId === `preview_${activePreviewSong.id}` ? (
                       <div className="sh-scrubber-stop-icon" style={{ background: '#fff' }} />
@@ -504,10 +531,13 @@ export default function NoteModal({
                   <button
                     type="button"
                     className="sh-music-bar-continue-btn"
-                    onClick={() => handleProceedToScrubber(activePreviewSong)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleProceedToScrubber(activePreviewSong);
+                    }}
                     title="Continue"
                   >
-                    <ArrowRight size={18} />
+                    <ArrowRight size={18} color="#000000" strokeWidth={2.5} />
                   </button>
                 </div>
               </div>

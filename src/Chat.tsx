@@ -652,7 +652,7 @@ function isValidMediaUrl(url?: string | null): boolean {
   );
 }
 
-function useResolvedAvatarUri(
+export function useResolvedAvatarUri(
   targetUid?: string | null,
   photoURL?: string,
   profileAssetId?: string,
@@ -2272,6 +2272,60 @@ export default function Chat({ onNavigate }: ChatProps) {
       cancelled = true;
     };
   }, [messages, friendRequests, dmRequests, friends, uid, userLiveProfiles]);
+
+  // Real-time listener for user notes across all devices
+  useEffect(() => {
+    if (!uid) return;
+
+    const uidsToWatch = Array.from(
+      new Set([uid, ...(friends || []).map((f) => f.id || f.uid)])
+    ).filter((id): id is string => Boolean(id));
+
+    const unsubs: Array<() => void> = [];
+
+    uidsToWatch.forEach((targetUid) => {
+      try {
+        const unsub = onSnapshot(
+          doc(db, 'notes', targetUid),
+          (snap) => {
+            if (snap.exists()) {
+              const noteData = snap.data() as any;
+              setUserLiveProfiles((prev) => ({
+                ...prev,
+                [targetUid]: {
+                  ...(prev[targetUid] || {}),
+                  note: noteData,
+                },
+              }));
+              try {
+                localStorage.setItem(`shinzi_note_${targetUid}`, JSON.stringify(noteData));
+              } catch {}
+            } else {
+              setUserLiveProfiles((prev) => {
+                if (!prev[targetUid]?.note) return prev;
+                const copy = { ...prev[targetUid] };
+                delete copy.note;
+                return { ...prev, [targetUid]: copy };
+              });
+              try {
+                localStorage.removeItem(`shinzi_note_${targetUid}`);
+              } catch {}
+            }
+          },
+          (err) => {
+            console.warn('Note realtime sub error for', targetUid, err);
+          }
+        );
+        unsubs.push(unsub);
+      } catch (err) {
+        console.warn('Failed to listen to notes for', targetUid, err);
+      }
+    });
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [uid, friends]);
 
   const unreadCount = useMemo(() => {
     if (!uid) return 0;
@@ -6039,7 +6093,7 @@ const handleSearchMessage = async (target: Rec) => {
                 username: profile?.username,
                 photoURL: profile?.photoURL,
                 profileAssetId: profile?.profileAssetId,
-                note: (profile?.note || null) as any,
+                note: (userLiveProfiles[uid]?.note || profile?.note || null) as any,
               }
             : null
         }

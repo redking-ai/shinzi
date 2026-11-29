@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Plus, Music } from 'lucide-react';
-import { doc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
+import { doc, updateDoc, deleteDoc, deleteField, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { UserNote, NoteSong, noteAudioService, NoteAudioState } from './noteAudioService';
 import NoteModal from './NoteModal';
 import NoteDetailSheet from './NoteDetailSheet';
+import { useResolvedAvatarUri } from './Chat';
 import './NotesRow.css';
 
 export interface NoteFriendItem {
@@ -36,6 +37,50 @@ function initials(name: string): string {
     return (parts[0][0] + parts[1][0]).toUpperCase();
   }
   return (name[0] || 'U').toUpperCase();
+}
+
+function NoteAvatar({
+  uid,
+  name,
+  photoURL,
+  profileAssetId,
+  isPlaying,
+  isSelf,
+  hasNote,
+}: {
+  uid: string;
+  name: string;
+  photoURL?: string;
+  profileAssetId?: string;
+  isPlaying?: boolean;
+  isSelf?: boolean;
+  hasNote?: boolean;
+}) {
+  const { imageUri } = useResolvedAvatarUri(uid, photoURL, profileAssetId, false);
+  const fallbackLetter = initials(name || 'User');
+
+  return (
+    <div className={`sh-note-avatar-box ${isPlaying ? 'is-playing' : ''}`}>
+      {imageUri ? (
+        <img
+          src={imageUri}
+          alt={name}
+          className="sh-note-avatar-img"
+          onError={(e) => {
+            (e.target as HTMLElement).style.display = 'none';
+          }}
+        />
+      ) : null}
+      <div className="sh-note-fallback-circle" aria-hidden="true">
+        {fallbackLetter}
+      </div>
+      {isSelf && !hasNote && (
+        <div className="sh-note-self-plus-badge">
+          <Plus size={11} strokeWidth={3} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function NotesRow({
@@ -76,17 +121,13 @@ export default function NotesRow({
     return () => unsub();
   }, []);
 
-  // Update selfNote if currentUser.note changes
+  // Update selfNote when a truthy note arrives
   useEffect(() => {
-    if (currentUser?.note !== undefined) {
+    if (currentUser?.note) {
       setSelfNote(currentUser.note);
       if (typeof window !== 'undefined' && currentUser?.uid) {
         try {
-          if (currentUser.note) {
-            localStorage.setItem(`shinzi_note_${currentUser.uid}`, JSON.stringify(currentUser.note));
-          } else {
-            localStorage.removeItem(`shinzi_note_${currentUser.uid}`);
-          }
+          localStorage.setItem(`shinzi_note_${currentUser.uid}`, JSON.stringify(currentUser.note));
         } catch {}
       }
     }
@@ -125,7 +166,6 @@ export default function NotesRow({
   const handleSelfBubbleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isNoteValid(selfNote)) {
-      // Open Note Detail Sheet (IMG-20261129-WA0000)
       setDetailSheet({
         isOwn: true,
         authorUid: currentUser!.uid,
@@ -134,7 +174,6 @@ export default function NotesRow({
         note: selfNote!,
       });
     } else {
-      // Open Note Creator directly
       setModalInitialNote(null);
       setShowNoteModal(true);
     }
@@ -143,7 +182,6 @@ export default function NotesRow({
   const handleFriendClick = (friend: NoteFriendItem, e: React.MouseEvent) => {
     e.stopPropagation();
     if (isNoteValid(friend.note)) {
-      // Open Note Detail Sheet
       setDetailSheet({
         isOwn: false,
         authorUid: friend.id,
@@ -172,10 +210,11 @@ export default function NotesRow({
           localStorage.removeItem(`shinzi_note_${currentUser.uid}`);
         } catch {}
       }
+      await deleteDoc(doc(db, 'notes', currentUser.uid)).catch(() => {});
       await updateDoc(doc(db, 'users', currentUser.uid), {
         note: deleteField(),
         updatedAt: serverTimestamp(),
-      });
+      }).catch(() => {});
     } catch (e) {
       console.warn('Failed to delete note:', e);
     }
@@ -228,29 +267,18 @@ export default function NotesRow({
                 <div className="sh-note-dot-sm" />
                 <div className="sh-note-dot-xs" />
               </>
-            ) : null /* Removed upper bubble (+ Note...) when no note as requested */}
+            ) : null}
           </div>
 
-          <div className={`sh-note-avatar-box ${isSelfPlaying ? 'is-playing' : ''}`}>
-            {currentUser.photoURL ? (
-              <img
-                src={currentUser.photoURL}
-                alt="You"
-                className="sh-note-avatar-img"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
-              />
-            ) : null}
-            <div className="sh-note-fallback-circle" aria-hidden="true">
-              {initials(currentUser.displayName || currentUser.username || 'You')}
-            </div>
-            {!validSelfNote && (
-              <div className="sh-note-self-plus-badge">
-                <Plus size={11} strokeWidth={3} />
-              </div>
-            )}
-          </div>
+          <NoteAvatar
+            uid={currentUser.uid}
+            name={currentUser.displayName || currentUser.username || 'You'}
+            photoURL={currentUser.photoURL}
+            profileAssetId={currentUser.profileAssetId}
+            isPlaying={isSelfPlaying}
+            isSelf={true}
+            hasNote={Boolean(validSelfNote)}
+          />
 
           <span className="sh-note-username">Your note</span>
         </div>
@@ -302,21 +330,15 @@ export default function NotesRow({
                 ) : null}
               </div>
 
-              <div className={`sh-note-avatar-box ${isFriendPlaying ? 'is-playing' : ''}`}>
-                {friend.photoURL ? (
-                  <img
-                    src={friend.photoURL}
-                    alt={friend.displayName}
-                    className="sh-note-avatar-img"
-                    onError={(e) => {
-                      (e.target as HTMLElement).style.display = 'none';
-                    }}
-                  />
-                ) : null}
-                <div className="sh-note-fallback-circle" aria-hidden="true">
-                  {initials(friend.displayName || friend.username || 'U')}
-                </div>
-              </div>
+              <NoteAvatar
+                uid={friend.id}
+                name={friend.displayName}
+                photoURL={friend.photoURL}
+                profileAssetId={friend.profileAssetId}
+                isPlaying={isFriendPlaying}
+                isSelf={false}
+                hasNote={hasNote}
+              />
 
               <span className="sh-note-username">
                 {friend.displayName || friend.username || 'Friend'}
@@ -326,7 +348,7 @@ export default function NotesRow({
         })}
       </div>
 
-      {/* Note Detail Sheet (IMG-20261129-WA0000) */}
+      {/* Note Detail Sheet */}
       {detailSheet && (
         <NoteDetailSheet
           isOwnNote={detailSheet.isOwn}
