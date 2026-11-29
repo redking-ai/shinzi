@@ -1,0 +1,252 @@
+/* Instagram Notes Row Styles */
+
+.sh-notes-row-container {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  padding: 12px 14px 14px;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  background: transparent;
+  position: relative;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sh-notes-row-container::-webkit-scrollbar {
+  display: none;
+}
+
+.sh-note-user-bubble {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+  width: 78px;
+  touch-action: manipulation;
+}
+
+/* Thought Bubble above Avatar */
+.sh-note-thought-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  width: 100%;
+  margin-bottom: 4px;
+  min-height: 40px;
+  justify-content: flex-end;
+}
+
+.sh-note-thought-pill {
+  background: #262626;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 90px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  box-sizing: border-box;
+  position: relative;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.sh-note-user-bubble:active .sh-note-thought-pill {
+  transform: scale(0.95);
+}
+
+.sh-note-thought-pill.is-playing {
+  background: #1f2a38;
+  border-color: #5865f2;
+  box-shadow: 0 0 12px rgba(88, 101, 242, 0.4);
+}
+
+/* Empty "What's on your mind today?" thought bubble for self */
+.sh-note-thought-empty {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  border-radius: 14px;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.7);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.sh-note-plus-icon {
+  background: #5865f2;
+  color: #ffffff;
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+/* Attached Music Pill on Note Bubble */
+.sh-note-mini-song-pill {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 2px 5px;
+  margin-bottom: 3px;
+  max-width: 80px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.sh-note-mini-song-text {
+  font-size: 10px;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+}
+
+/* Sliding text marquee for note song */
+.sh-note-mini-marquee {
+  overflow: hidden;
+  white-space: nowrap;
+  max-width: 62px;
+  display: inline-block;
+}
+
+.sh-note-mini-marquee-inner {
+  display: inline-block;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  color: #ffffff;
+  animation: shNoteMarqueeScroll 6s linear infinite;
+}
+
+@keyframes shNoteMarqueeScroll {
+  0% { transform: translateX(0); }
+  50% { transform: translateX(-35%); }
+  100% { transform: translateX(0); }
+}
+
+.sh-note-thought-text {
+  font-size: 11px;
+  font-weight: 500;
+  color: #ffffff;
+  text-align: center;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+/* Thought bubble dots */
+.sh-note-dot-sm {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #262626;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  margin-top: 2px;
+}
+
+.sh-note-dot-xs {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #262626;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  margin-top: 1px;
+}
+
+/* Avatar container */
+.sh-note-avatar-box {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.sh-note-avatar-img {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #1e1f22;
+  border: 2px solid transparent;
+}
+
+.sh-note-avatar-box.is-playing .sh-note-avatar-img {
+  border-color: #5865f2;
+  box-shadow: 0 0 10px rgba(88, 101, 242, 0.6);
+}
+
+.sh-note-self-plus-badge {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 18px;
+  height: 18px;
+  background: #5865f2;
+  border-radius: 50%;
+  border: 2px solid #111214;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+}
+
+.sh-note-username {
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.8);
+  margin-top: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 74px;
+  text-align: center;
+}
+
+/* Sound waves in mini song pill */
+.sh-mini-waves {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 10px;
+}
+
+.sh-mini-wave {
+  width: 2px;
+  background: #5865f2;
+  border-radius: 1px;
+  animation: shMiniWave 0.8s ease-in-out infinite;
+}
+
+.sh-mini-wave:nth-child(1) { height: 4px; animation-delay: 0.1s; }
+.sh-mini-wave:nth-child(2) { height: 8px; animation-delay: 0.3s; }
+.sh-mini-wave:nth-child(3) { height: 6px; animation-delay: 0.2s; }
+
+@keyframes shMiniWave {
+  0%, 100% { transform: scaleY(0.4); }
+  50% { transform: scaleY(1); }
+}

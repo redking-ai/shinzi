@@ -86,6 +86,7 @@ import {
   saveRecentEmoji,
 } from './emojiData';
 import OtherProfile from './OtherProfile';
+import NotesRow, { NoteFriendItem } from './NotesRow';
 import VoicePlayer from './VoicePlayer';
 import {
   GoogleStickerIcon,
@@ -2230,10 +2231,11 @@ export default function Chat({ onNavigate }: ChatProps) {
     const fromMessages = (messages || []).map((m) => m.senderId);
     const fromFriendReqs = (friendRequests || []).map((r) => r.fromUid || r.fromProfile?.uid);
     const fromDmReqs = (dmRequests || []).map((r) => r.fromUid || r.fromProfile?.uid);
+    const fromFriends = (friends || []).map((f) => f.id);
 
     const missingUids = Array.from(
       new Set(
-        [...fromMessages, ...fromFriendReqs, ...fromDmReqs]
+        [...fromMessages, ...fromFriendReqs, ...fromDmReqs, ...fromFriends]
           .filter((id) => Boolean(id) && id !== uid && !userLiveProfiles[id])
       )
     );
@@ -2256,7 +2258,7 @@ export default function Chat({ onNavigate }: ChatProps) {
     return () => {
       cancelled = true;
     };
-  }, [messages, friendRequests, dmRequests, uid, userLiveProfiles]);
+  }, [messages, friendRequests, dmRequests, friends, uid, userLiveProfiles]);
 
   const unreadCount = useMemo(() => {
     if (!uid) return 0;
@@ -2515,6 +2517,20 @@ export default function Chat({ onNavigate }: ChatProps) {
 
     return rows;
   }, [conversations, sentDMRequests, dmRequests, chatFilter, uid, me, profile]);
+
+  const noteFriends: NoteFriendItem[] = useMemo(() => {
+    return (friends || []).map((f) => {
+      const live = userLiveProfiles[f.id];
+      return {
+        id: f.id,
+        displayName: live?.displayName || f.displayName || 'Friend',
+        username: live?.username || f.username,
+        photoURL: userLiveAvatars[f.id] || live?.photoURL || f.photoURL,
+        profileAssetId: live?.profileAssetId || f.profileAssetId,
+        note: (live?.note || f.note || null) as any,
+      };
+    });
+  }, [friends, userLiveProfiles, userLiveAvatars]);
 
   // ----------------------------------------------------------
   // CONVERSATION ACTIONS
@@ -5998,6 +6014,25 @@ const handleSearchMessage = async (target: Rec) => {
         </div>
       </header>
 
+      {/* Instagram Notes Row with 30s Music Clips */}
+      <NotesRow
+        currentUser={
+          uid
+            ? {
+                uid,
+                displayName: profile?.displayName,
+                username: profile?.username,
+                photoURL: profile?.photoURL,
+                profileAssetId: profile?.profileAssetId,
+                note: (profile?.note || null) as any,
+              }
+            : null
+        }
+        friends={noteFriends}
+        onOpenUserProfile={(targetUid) => openUserProfile(targetUid)}
+        onOpenDm={(targetUid) => handleSearchMessage({ id: targetUid })}
+      />
+
       <div className="shc-list">
         {loadingChats ? (
           <div className="shc-loading">
@@ -7914,6 +7949,7 @@ const handleSearchMessage = async (target: Rec) => {
       {viewingProfileUid && (
         <OtherProfile
           targetUid={viewingProfileUid}
+          dmTargetUid={activeDmTargetUid || undefined}
           onClose={() => {
             setViewingProfileUid(null);
             if (window.location.pathname.toLowerCase() === '/profile') {

@@ -116,6 +116,7 @@ match /users/{userId} {
             'bannerAssetId',
             'serverProfiles',
             'userProfiles',
+            'note',
             'dataUriPreview',
             'username',  
             'usernameLastChanged',  

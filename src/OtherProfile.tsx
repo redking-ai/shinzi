@@ -77,11 +77,13 @@ function isMediaVideo(url?: string | null): boolean {
 
 export default function OtherProfile({
   targetUid: targetUidProp,
+  dmTargetUid,
   onClose,
   onOpenChat,
   serverContext,
 }: {
   targetUid?: string;
+  dmTargetUid?: string;
   onClose?: () => void;
   onOpenChat?: (targetUid: string) => void;
   serverContext?: {
@@ -115,8 +117,25 @@ export default function OtherProfile({
     if (serverContext?.server?.id && userData.serverProfiles?.[serverContext.server.id]) {
       return userData.serverProfiles[serverContext.server.id];
     }
+    // If viewing own profile while in a DM
+    if (currentUser?.uid === targetUid && dmTargetUid) {
+      if (userData.userProfiles?.[dmTargetUid]) {
+        return userData.userProfiles[dmTargetUid];
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          const cached = localStorage.getItem(`shinzi_up_${currentUser.uid}_${dmTargetUid}`);
+          if (cached) return JSON.parse(cached);
+        } catch {}
+      }
+    }
+    // If viewing another user's profile who might have a persona for current user
     if (currentUser?.uid && userData.userProfiles?.[currentUser.uid]) {
       return userData.userProfiles[currentUser.uid];
+    }
+    // Fallback if dmTargetUid is provided and user has persona for dmTargetUid
+    if (dmTargetUid && userData.userProfiles?.[dmTargetUid]) {
+      return userData.userProfiles[dmTargetUid];
     }
     if (currentUser?.uid === targetUid && targetUid) {
       if (typeof window !== 'undefined') {
@@ -127,7 +146,7 @@ export default function OtherProfile({
       }
     }
     return null;
-  }, [userData, serverContext, currentUser, targetUid]);
+  }, [userData, serverContext, currentUser, targetUid, dmTargetUid]);
 
   const effectiveDisplayName = effectivePersona?.nickname || userData?.displayName || 'Shinzi User';
   const effectiveStyle = effectivePersona?.displayNameStyle || userData?.displayNameStyle;
@@ -682,7 +701,16 @@ export default function OtherProfile({
     );
   }
 
-  const theme = userData.themeColors;
+  const personaAvatar = effectivePersona?.photoURL && !isMediaVideo(effectivePersona.photoURL)
+    ? getAbsoluteApiUrl(effectivePersona.photoURL)
+    : '';
+  const personaBanner = effectivePersona?.bannerURL && !isMediaVideo(effectivePersona.bannerURL)
+    ? getAbsoluteApiUrl(effectivePersona.bannerURL)
+    : '';
+
+  const displayAvatar = personaAvatar || avatar;
+  const displayBanner = personaBanner || banner;
+  const theme = effectivePersona?.themeColors || userData.themeColors;
   const hasCustomTheme = Boolean(
     theme &&
     ((theme.primary && theme.primary.toLowerCase() !== '#000000') ||
@@ -739,15 +767,15 @@ export default function OtherProfile({
         <div
           className="sh-profile-banner"
           style={
-            banner && !isMediaVideo(banner)
+            displayBanner && !isMediaVideo(displayBanner)
               ? {
                   backgroundImage:
-                    `linear-gradient(180deg, transparent, #00000099), url("${banner}")`,
+                    `linear-gradient(180deg, transparent, #00000099), url("${displayBanner}")`,
                 }
               : undefined
           }
         >
-          {(!banner || isMediaVideo(banner)) && (
+          {(!displayBanner || isMediaVideo(displayBanner)) && (
             <div className="sh-banner-glow" />
           )}
           <button
@@ -807,11 +835,11 @@ export default function OtherProfile({
         <div className="sh-profile-identity">
           <div className="sh-avatar-thought-row">
             <div className="sh-avatar-wrap">
-              {avatar && !isMediaVideo(avatar) ? (
+              {displayAvatar && !isMediaVideo(displayAvatar) ? (
                 <img
                   className="sh-avatar"
-                  src={avatar}
-                  alt={`${userData.displayName || 'User'} profile`}
+                  src={displayAvatar}
+                  alt={`${effectiveDisplayName} profile`}
                   loading="eager"
                   decoding="async"
                   onError={() => {
@@ -1113,7 +1141,7 @@ export default function OtherProfile({
             <div className="sh-block-modal-avatar-container">
               <div className="sh-block-modal-avatar-wrap">
                 <img
-                  src={avatar || '/icon-192.png'}
+                  src={displayAvatar || '/icon-192.png'}
                   alt=""
                   className="sh-block-modal-avatar"
                   onError={(e) => {

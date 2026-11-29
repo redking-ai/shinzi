@@ -1,0 +1,637 @@
+/* Note Modal & Instagram Notes Styling */
+
+.sh-note-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: rgba(0, 0, 0, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  color: #ffffff;
+  animation: shNoteFadeIn 0.2s ease-out;
+  touch-action: manipulation;
+}
+
+@keyframes shNoteFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.sh-note-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.sh-note-modal-close-btn {
+  background: rgba(255, 255, 255, 0.12);
+  border: none;
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.sh-note-modal-close-btn:active {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.sh-note-modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sh-note-delete-btn {
+  background: transparent;
+  border: none;
+  color: #ff5b5b;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 8px 12px;
+}
+
+.sh-note-share-btn {
+  background: #3897f0;
+  color: #ffffff;
+  border: none;
+  border-radius: 20px;
+  padding: 8px 22px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.sh-note-share-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.sh-note-share-btn:not(:disabled):active {
+  transform: scale(0.96);
+}
+
+.sh-note-modal-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  position: relative;
+}
+
+/* Thought Bubble above Avatar */
+.sh-note-bubble-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 24px;
+  position: relative;
+  max-width: 260px;
+  width: 100%;
+}
+
+.sh-note-thought-card {
+  background: #262626;
+  border-radius: 22px;
+  padding: 12px 16px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
+  position: relative;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Song badge attached inside/top of speech bubble */
+.sh-note-attached-song-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  box-sizing: border-box;
+  gap: 8px;
+}
+
+.sh-note-attached-song-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  flex: 1;
+}
+
+.sh-note-marquee-wrapper {
+  overflow: hidden;
+  white-space: nowrap;
+  flex: 1;
+  position: relative;
+}
+
+.sh-note-marquee-text {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  animation: shMarquee 8s linear infinite;
+}
+
+@keyframes shMarquee {
+  0% { transform: translateX(0%); }
+  50% { transform: translateX(-40%); }
+  100% { transform: translateX(0%); }
+}
+
+.sh-note-remove-song-btn {
+  background: rgba(255, 255, 255, 0.2);
+  border: none;
+  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sh-note-textarea {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #ffffff;
+  font-size: 15px;
+  text-align: center;
+  resize: none;
+  font-family: inherit;
+  box-sizing: border-box;
+  min-height: 44px;
+}
+
+.sh-note-textarea::placeholder {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+/* Dots connecting bubble to avatar */
+.sh-note-bubble-dot-1 {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #262626;
+  margin-top: 4px;
+  align-self: center;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sh-note-bubble-dot-2 {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #262626;
+  margin-top: 3px;
+  align-self: center;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Avatar in creator */
+.sh-note-avatar-wrapper {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.15);
+  background: #1e1f22;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 20px;
+}
+
+.sh-note-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Centered Button Under Avatar */
+.sh-note-under-avatar-btn {
+  background: #262626;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border-radius: 20px;
+  padding: 8px 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.sh-note-under-avatar-btn:active {
+  background: #333333;
+  transform: scale(0.96);
+}
+
+/* Bottom Music Search Modal / Sheet */
+.sh-music-sheet-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  z-index: 10010;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  animation: shMusicSlideUp 0.25s ease-out;
+}
+
+@keyframes shMusicSlideUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.sh-music-sheet-content {
+  background: #18181b;
+  border-top-left-radius: 20px;
+  border-top-right-radius: 20px;
+  height: 82vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.sh-music-sheet-drag-handle {
+  width: 36px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+  margin: 10px auto 14px;
+}
+
+.sh-music-sheet-search-wrap {
+  padding: 0 16px 12px;
+}
+
+.sh-music-search-bar {
+  display: flex;
+  align-items: center;
+  background: #27272a;
+  border-radius: 12px;
+  padding: 8px 12px;
+  gap: 8px;
+}
+
+.sh-music-search-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #ffffff;
+  font-size: 15px;
+  flex: 1;
+}
+
+.sh-music-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.sh-music-sheet-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 16px 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sh-music-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.sh-music-item:active,
+.sh-music-item.active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.sh-music-item-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow: hidden;
+  flex: 1;
+}
+
+.sh-music-item-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #27272a;
+}
+
+.sh-music-item-details {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  gap: 2px;
+}
+
+.sh-music-item-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sh-music-item-artist {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Floating Bottom Player in Music Search (IMG-20261129-WA0006) */
+.sh-music-bottom-bar {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  right: 14px;
+  background: #2d371d;
+  border-radius: 16px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  gap: 12px;
+  animation: shBarPop 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes shBarPop {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.sh-music-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  flex: 1;
+}
+
+.sh-music-bar-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.sh-music-bar-info {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sh-music-bar-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sh-music-bar-artist {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.sh-music-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.sh-music-bar-play-btn {
+  background: transparent;
+  border: none;
+  color: #ffffff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sh-music-bar-continue-btn {
+  background: #ffffff;
+  border: none;
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #000000;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+.sh-music-bar-continue-btn:active {
+  transform: scale(0.92);
+}
+
+/* 30-Second Scrubber Sheet (IMG-20261129-WA0007) */
+.sh-scrubber-sheet {
+  background: #18181b;
+  border-top-left-radius: 20px;
+  border-top-right-radius: 20px;
+  padding: 16px 20px 32px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.sh-scrubber-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+.sh-scrubber-done-btn {
+  background: transparent;
+  border: none;
+  color: #5865f2;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.sh-scrubber-center-info {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.sh-scrubber-thumb {
+  width: 68px;
+  height: 68px;
+  border-radius: 12px;
+  object-fit: cover;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+.sh-scrubber-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+  text-align: center;
+}
+
+.sh-scrubber-artist {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.5);
+  text-align: center;
+}
+
+/* Audio Scrubber Track */
+.sh-scrubber-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  margin-top: 10px;
+}
+
+.sh-scrubber-slider-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sh-scrubber-slider {
+  width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255, 255, 255, 0.2);
+  height: 6px;
+  border-radius: 3px;
+  outline: none;
+}
+
+.sh-scrubber-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+}
+
+.sh-scrubber-time-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.sh-scrubber-play-toggle {
+  background: #ffffff;
+  border: none;
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #000000;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.sh-scrubber-play-toggle:active {
+  transform: scale(0.92);
+}
+
+/* Animated Equalizer Sound Bars */
+.sh-sound-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+
+.sh-sound-bar {
+  width: 3px;
+  background: #ffffff;
+  border-radius: 2px;
+  animation: shSoundWave 1s ease-in-out infinite;
+}
+
+.sh-sound-bar:nth-child(1) { height: 6px; animation-delay: 0.1s; }
+.sh-sound-bar:nth-child(2) { height: 12px; animation-delay: 0.3s; }
+.sh-sound-bar:nth-child(3) { height: 8px; animation-delay: 0.2s; }
+.sh-sound-bar:nth-child(4) { height: 14px; animation-delay: 0.4s; }
+
+@keyframes shSoundWave {
+  0%, 100% { transform: scaleY(0.4); }
+  50% { transform: scaleY(1); }
+}
