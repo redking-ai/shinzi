@@ -4671,3 +4671,18 @@ button {
   align-items: center;
   gap: 8px;
 }
+
+/* Shinzi Music Hub Button */
+.shc-music-hub-btn {
+  color: #5865f2 !important;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.15s ease;
+}
+
+.shc-music-hub-btn:hover {
+  transform: scale(1.12);
+  color: #7289da !important;
+}
+
+.shc-music-hub-btn:active {
+  transform: scale(0.94);
+}

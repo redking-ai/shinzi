@@ -87,6 +87,9 @@ import {
 } from './emojiData';
 import OtherProfile from './OtherProfile';
 import NotesRow, { NoteFriendItem } from './NotesRow';
+import ShinziMusicModal from './music/ShinziMusicModal';
+import ShinziMusicBar from './music/ShinziMusicBar';
+import AppRequiredModal, { isAppOrDesktop } from './music/AppRequiredModal';
 import VoicePlayer from './VoicePlayer';
 import {
   GoogleStickerIcon,
@@ -1568,6 +1571,29 @@ export default function Chat({ onNavigate }: ChatProps) {
   const [showAttach, setShowAttach] = useState(false);
   const [showGroup, setShowGroup] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
+
+  // Shinzi Music state & admin gating
+  const [showShinziMusic, setShowShinziMusic] = useState(false);
+  const [showAppRequired, setShowAppRequired] = useState(false);
+
+  const isShinziAdmin = Boolean(
+    profile?.isAdmin ||
+    profile?.role === 'admin' ||
+    profile?.username === 'shinzi' ||
+    profile?.displayName?.toLowerCase() === 'shinzi' ||
+    (typeof window !== 'undefined' && (
+      localStorage.getItem('shinzi_developer_settings_enabled') === 'true' ||
+      localStorage.getItem('shinzi_music_admin') === 'true'
+    ))
+  );
+
+  const handleMusicClick = () => {
+    if (isAppOrDesktop()) {
+      setShowShinziMusic(true);
+    } else {
+      setShowAppRequired(true);
+    }
+  };
 
   const [groupName, setGroupName] = useState('');
   const [groupDescription, setGroupDescription] = useState('');
@@ -6092,6 +6118,19 @@ const handleSearchMessage = async (target: Rec) => {
         <h1>Chats</h1>
 
         <div className="shc-header-actions">
+          {/* Shinzi Music Hub (Admin Only) */}
+          {isShinziAdmin && (
+            <button
+              type="button"
+              className="shc-icon-btn shc-music-hub-btn"
+              onClick={handleMusicClick}
+              aria-label="Shinzi Music"
+              title="Shinzi Music"
+            >
+              <Headphones size={22} />
+            </button>
+          )}
+
           <button
             type="button"
             className="shc-icon-btn"
@@ -8079,6 +8118,19 @@ const handleSearchMessage = async (target: Rec) => {
           }}
           onClose={() => setOpenDatePicker(null)}
         />
+      )}
+
+      {/* Global Floating Mini Player Bar across Chat */}
+      <ShinziMusicBar onOpenMusic={handleMusicClick} />
+
+      {/* Shinzi Music Hub Modal (App & Desktop) */}
+      {showShinziMusic && (
+        <ShinziMusicModal onClose={() => setShowShinziMusic(false)} />
+      )}
+
+      {/* App Required Dialog (Web) */}
+      {showAppRequired && (
+        <AppRequiredModal onClose={() => setShowAppRequired(false)} />
       )}
     </>
   );

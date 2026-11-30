@@ -1,0 +1,176 @@
+/* App Required Modal Styling */
+
+.sh-app-req-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(10px);
+  z-index: 100000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  animation: shReqFadeIn 0.2s ease-out forwards;
+}
+
+@keyframes shReqFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.sh-app-req-container {
+  width: 100%;
+  max-width: 440px;
+  background: #11121c;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  padding: 28px 24px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8);
+  animation: shReqPop 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes shReqPop {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.sh-app-req-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  background: rgba(255, 255, 255, 0.06);
+  border: none;
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #a0a5b5;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sh-app-req-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.sh-app-req-badge {
+  width: 58px;
+  height: 58px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #5865f2 0%, #a855f7 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  margin-bottom: 18px;
+  box-shadow: 0 8px 24px rgba(88, 101, 242, 0.4);
+}
+
+.sh-app-req-title {
+  font-size: 20px;
+  font-weight: 800;
+  color: #fff;
+  margin: 0 0 8px 0;
+}
+
+.sh-app-req-subtitle {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #8c92a4;
+  margin: 0 0 24px 0;
+}
+
+.sh-app-req-subtitle strong {
+  color: #fff;
+}
+
+.sh-app-req-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.sh-app-req-btn {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  text-decoration: none;
+  font-weight: 600;
+  transition: all 0.2s ease;
+  position: relative;
+  text-align: left;
+}
+
+.sh-app-req-btn.primary {
+  background: #5865f2;
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(88, 101, 242, 0.35);
+}
+
+.sh-app-req-btn.primary:hover {
+  background: #4752c4;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(88, 101, 242, 0.45);
+}
+
+.sh-app-req-btn.secondary {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.sh-app-req-btn.secondary:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.sh-app-req-btn-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.sh-app-req-btn-text span {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sh-app-req-btn-text small {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.sh-app-req-arrow {
+  opacity: 0.6;
+  transition: transform 0.2s ease;
+}
+
+.sh-app-req-btn:hover .sh-app-req-arrow {
+  opacity: 1;
+  transform: translateX(3px);
+}
+
+.sh-app-req-footer {
+  font-size: 11px;
+  color: #646a7d;
+  margin: 18px 0 0 0;
+  line-height: 1.4;
+}
