@@ -2277,8 +2277,13 @@ export default function Chat({ onNavigate }: ChatProps) {
   useEffect(() => {
     if (!uid) return;
 
+    const friendUids = (friends || []).map((f) => f.id || f.uid);
+    const convUids = (conversations || [])
+      .filter((c) => c.type !== 'group')
+      .map((c) => otherMemberId(c));
+
     const uidsToWatch = Array.from(
-      new Set([uid, ...(friends || []).map((f) => f.id || f.uid)])
+      new Set([uid, ...friendUids, ...convUids])
     ).filter((id): id is string => Boolean(id));
 
     const unsubs: Array<() => void> = [];
@@ -2301,14 +2306,26 @@ export default function Chat({ onNavigate }: ChatProps) {
                 localStorage.setItem(`shinzi_note_${targetUid}`, JSON.stringify(noteData));
               } catch {}
             } else {
+              // Note does not exist in 'notes' collection.
+              // Preserve note if 'users' collection doc already provides a valid note.
               setUserLiveProfiles((prev) => {
-                if (!prev[targetUid]?.note) return prev;
-                const copy = { ...prev[targetUid] };
+                const current = prev[targetUid];
+                if (current?.note?.text || current?.note?.song) {
+                  return prev;
+                }
+                if (!current?.note) return prev;
+                const copy = { ...current };
                 delete copy.note;
                 return { ...prev, [targetUid]: copy };
               });
               try {
-                localStorage.removeItem(`shinzi_note_${targetUid}`);
+                const cached = localStorage.getItem(`shinzi_note_${targetUid}`);
+                if (cached) {
+                  const p = JSON.parse(cached);
+                  if (p?.expiresAt && Date.now() > p.expiresAt) {
+                    localStorage.removeItem(`shinzi_note_${targetUid}`);
+                  }
+                }
               } catch {}
             }
           },
@@ -2325,7 +2342,7 @@ export default function Chat({ onNavigate }: ChatProps) {
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [uid, friends]);
+  }, [uid, friends, conversations, otherMemberId]);
 
   const unreadCount = useMemo(() => {
     if (!uid) return 0;
@@ -2589,16 +2606,28 @@ export default function Chat({ onNavigate }: ChatProps) {
     return (friends || [])
       .map((f) => {
         const live = userLiveProfiles[f.id];
+        let note = (live?.note || f.note || null) as any;
+        if (!note && typeof window !== 'undefined') {
+          try {
+            const cached = localStorage.getItem(`shinzi_note_${f.id}`);
+            if (cached) {
+              const p = JSON.parse(cached);
+              if (p?.expiresAt ? Date.now() <= p.expiresAt : true) {
+                note = p;
+              }
+            }
+          } catch {}
+        }
         return {
           id: f.id,
           displayName: live?.displayName || f.displayName || live?.username || f.username || '',
           username: live?.username || f.username,
           photoURL: userLiveAvatars[f.id] || live?.photoURL || f.photoURL,
           profileAssetId: live?.profileAssetId || f.profileAssetId,
-          note: (live?.note || f.note || null) as any,
+          note,
         };
       })
-      .filter((f) => Boolean(f.id && f.displayName));
+      .filter((f) => Boolean(f.id && (f.displayName || userLiveProfiles[f.id]?.displayName || f.username)));
   }, [friends, userLiveProfiles, userLiveAvatars]);
 
   // ----------------------------------------------------------

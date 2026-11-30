@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Music, MessageCircle } from 'lucide-react';
 import { UserNote, noteAudioService, NoteAudioState } from './noteAudioService';
+import { useResolvedAvatarUri } from './Chat';
 import './NoteDetailSheet.css';
 
 interface NoteDetailSheetProps {
@@ -8,6 +9,7 @@ interface NoteDetailSheetProps {
   authorUid: string;
   authorName: string;
   authorPhoto?: string;
+  authorAssetId?: string;
   note: UserNote;
   onClose: () => void;
   onEditNote?: () => void;
@@ -21,6 +23,7 @@ export default function NoteDetailSheet({
   authorUid,
   authorName,
   authorPhoto,
+  authorAssetId,
   note,
   onClose,
   onEditNote,
@@ -28,6 +31,7 @@ export default function NoteDetailSheet({
   onDeleteNote,
   onOpenChat,
 }: NoteDetailSheetProps) {
+  const { imageUri } = useResolvedAvatarUri(authorUid, authorPhoto, authorAssetId, false);
   const [audioState, setAudioState] = useState<NoteAudioState>(noteAudioService.getState());
 
   useEffect(() => {
@@ -68,9 +72,9 @@ export default function NoteDetailSheet({
 
         {/* Avatar */}
         <div className="sh-note-sheet-avatar-wrap">
-          {authorPhoto ? (
+          {imageUri ? (
             <img
-              src={authorPhoto}
+              src={imageUri}
               alt={authorName}
               className="sh-note-sheet-avatar-img"
               onError={(e) => {

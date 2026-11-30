@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Plus, Music } from 'lucide-react';
-import { doc, updateDoc, deleteDoc, deleteField, serverTimestamp } from 'firebase/firestore';
+import { doc, updateDoc, setDoc, deleteDoc, deleteField, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { UserNote, NoteSong, noteAudioService, NoteAudioState } from './noteAudioService';
 import NoteModal from './NoteModal';
@@ -98,6 +98,7 @@ export default function NotesRow({
     authorUid: string;
     authorName: string;
     authorPhoto?: string;
+    authorAssetId?: string;
     note: UserNote;
   } | null>(null);
 
@@ -121,13 +122,37 @@ export default function NotesRow({
     return () => unsub();
   }, []);
 
-  // Update selfNote when a truthy note arrives
+  // Update selfNote and auto-sync to Firestore if locally present but not yet on server
   useEffect(() => {
-    if (currentUser?.note) {
+    if (!currentUser?.uid) return;
+
+    if (currentUser.note) {
       setSelfNote(currentUser.note);
-      if (typeof window !== 'undefined' && currentUser?.uid) {
+      if (typeof window !== 'undefined') {
         try {
           localStorage.setItem(`shinzi_note_${currentUser.uid}`, JSON.stringify(currentUser.note));
+        } catch {}
+      }
+    } else {
+      // If server does not have a note, check if localStorage has a valid unsynced note
+      if (typeof window !== 'undefined') {
+        try {
+          const cachedStr = localStorage.getItem(`shinzi_note_${currentUser.uid}`);
+          if (cachedStr) {
+            const cachedNote: UserNote = JSON.parse(cachedStr);
+            if (isNoteValid(cachedNote)) {
+              setSelfNote(cachedNote);
+              // Push it to Firestore in the background now that rules are deployed!
+              setDoc(doc(db, 'notes', currentUser.uid), cachedNote).catch(() => {});
+              setDoc(
+                doc(db, 'users', currentUser.uid),
+                { note: cachedNote, updatedAt: serverTimestamp() },
+                { merge: true }
+              ).catch(() => {});
+            } else {
+              setSelfNote(null);
+            }
+          }
         } catch {}
       }
     }
@@ -171,6 +196,7 @@ export default function NotesRow({
         authorUid: currentUser!.uid,
         authorName: currentUser!.displayName || currentUser!.username || 'You',
         authorPhoto: currentUser!.photoURL,
+        authorAssetId: currentUser!.profileAssetId,
         note: selfNote!,
       });
     } else {
@@ -187,6 +213,7 @@ export default function NotesRow({
         authorUid: friend.id,
         authorName: friend.displayName || friend.username || 'Friend',
         authorPhoto: friend.photoURL,
+        authorAssetId: friend.profileAssetId,
         note: friend.note!,
       });
     } else if (onOpenUserProfile) {
@@ -210,11 +237,13 @@ export default function NotesRow({
           localStorage.removeItem(`shinzi_note_${currentUser.uid}`);
         } catch {}
       }
-      await deleteDoc(doc(db, 'notes', currentUser.uid)).catch(() => {});
-      await updateDoc(doc(db, 'users', currentUser.uid), {
-        note: deleteField(),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
+      await Promise.allSettled([
+        deleteDoc(doc(db, 'notes', currentUser.uid)).catch(() => {}),
+        updateDoc(doc(db, 'users', currentUser.uid), {
+          note: deleteField(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {}),
+      ]);
     } catch (e) {
       console.warn('Failed to delete note:', e);
     }
@@ -355,6 +384,7 @@ export default function NotesRow({
           authorUid={detailSheet.authorUid}
           authorName={detailSheet.authorName}
           authorPhoto={detailSheet.authorPhoto}
+          authorAssetId={detailSheet.authorAssetId}
           note={detailSheet.note}
           onClose={() => setDetailSheet(null)}
           onEditNote={() => {
@@ -383,6 +413,7 @@ export default function NotesRow({
         <NoteModal
           currentUserUid={currentUser.uid}
           avatarUrl={currentUser.photoURL}
+          profileAssetId={currentUser.profileAssetId}
           initialNote={modalInitialNote}
           onClose={() => setShowNoteModal(false)}
           onSaved={(savedNote) => {

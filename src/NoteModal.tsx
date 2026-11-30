@@ -11,11 +11,13 @@ import { doc, updateDoc, setDoc, deleteDoc, deleteField, serverTimestamp } from 
 import { db } from './firebaseConfig';
 import { NoteSong, UserNote, noteAudioService } from './noteAudioService';
 import { searchMusic, saveRecentSearch, getRecentSearches, MusicSearchResult } from './noteMusicService';
+import { useResolvedAvatarUri } from './Chat';
 import './NoteModal.css';
 
 interface NoteModalProps {
   currentUserUid: string;
   avatarUrl?: string;
+  profileAssetId?: string;
   initialNote?: UserNote | null;
   onClose: () => void;
   onSaved: (note: UserNote | null) => void;
@@ -30,10 +32,12 @@ const WAVEFORM_HEIGHTS = [
 export default function NoteModal({
   currentUserUid,
   avatarUrl,
+  profileAssetId,
   initialNote,
   onClose,
   onSaved,
 }: NoteModalProps) {
+  const { imageUri } = useResolvedAvatarUri(currentUserUid, avatarUrl, profileAssetId, false);
   const [noteText, setNoteText] = useState(initialNote?.text || '');
   const [selectedSong, setSelectedSong] = useState<NoteSong | null>(initialNote?.song || null);
   const [saving, setSaving] = useState(false);
@@ -126,20 +130,23 @@ export default function NoteModal({
         } catch {}
       }
 
-      // 1. Write to dedicated notes collection
-      await setDoc(doc(db, 'notes', currentUserUid), newNote);
-
-      // 2. Also write to users doc with merge: true
-      await setDoc(
-        doc(db, 'users', currentUserUid),
-        {
-          note: newNote,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      ).catch((err) => {
-        console.warn('Fallback users note write warning:', err);
-      });
+      // Write to both dedicated 'notes' collection and 'users' doc concurrently
+      // Promise.allSettled ensures that a rejection in one never blocks the other
+      await Promise.allSettled([
+        setDoc(doc(db, 'notes', currentUserUid), newNote).catch((err) => {
+          console.warn('NoteModal: Failed to write to notes collection:', err);
+        }),
+        setDoc(
+          doc(db, 'users', currentUserUid),
+          {
+            note: newNote,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch((err) => {
+          console.warn('NoteModal: Failed to write note to users doc:', err);
+        }),
+      ]);
 
       onSaved(newNote);
       handleClose();
@@ -161,11 +168,17 @@ export default function NoteModal({
         } catch {}
       }
 
-      await deleteDoc(doc(db, 'notes', currentUserUid)).catch(() => {});
-      await updateDoc(doc(db, 'users', currentUserUid), {
-        note: deleteField(),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
+      await Promise.allSettled([
+        deleteDoc(doc(db, 'notes', currentUserUid)).catch((err) => {
+          console.warn('NoteModal: Failed to delete from notes collection:', err);
+        }),
+        updateDoc(doc(db, 'users', currentUserUid), {
+          note: deleteField(),
+          updatedAt: serverTimestamp(),
+        }).catch((err) => {
+          console.warn('NoteModal: Failed to delete note from users doc:', err);
+        }),
+      ]);
 
       onSaved(null);
       handleClose();
@@ -382,7 +395,7 @@ export default function NoteModal({
         {/* User Avatar */}
         <div className="sh-note-avatar-wrapper">
           <img
-            src={avatarUrl || '/icon-192.png'}
+            src={imageUri || avatarUrl || '/icon-192.png'}
             alt="Your avatar"
             className="sh-note-avatar-img"
             onError={(e) => {
