@@ -20,6 +20,7 @@ function createWindow() {
       contextIsolation: true,
       spellcheck: true,
       webSecurity: true,
+      backgroundThrottling: false,
     },
   });
 

@@ -167,7 +167,8 @@ export default function OtherProfile({
     if (typeof window !== 'undefined' && targetUid) {
       try {
         const stored = localStorage.getItem(`shinzi_avatar_${targetUid}`);
-        if (stored) return stored;
+        if (stored && !stored.includes('icon-192') && !stored.includes('icon-512')) return stored;
+        if (stored) localStorage.removeItem(`shinzi_avatar_${targetUid}`);
       } catch {}
     }
     const cached = targetUid ? getCachedProfile(targetUid) : null;

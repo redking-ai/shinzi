@@ -365,21 +365,23 @@ public class MainActivity extends BridgeActivity {
     public void onPause() {
         super.onPause();
         ShinziNotificationPlugin.isAppForeground = false;
-        // When user exits/minimizes app during active call, keep WebView and timers alive and show notification
-        if (ShinziNotificationPlugin.hasActiveCall) {
+        // When user exits/minimizes app during active call or music, keep WebView and timers alive
+        if (ShinziNotificationPlugin.hasActiveCall || ShinziNotificationPlugin.hasActiveMusic) {
             try {
                 WebView webView = getBridge().getWebView();
                 if (webView != null) {
                     webView.onResume();
                     webView.resumeTimers();
                 }
-                ShinziNotificationPlugin.showOngoingCallNotificationNative(
-                        this,
-                        ShinziNotificationPlugin.activeCallCallerName,
-                        ShinziNotificationPlugin.activeCallAvatarUrl,
-                        ShinziNotificationPlugin.activeCallConvId,
-                        ShinziNotificationPlugin.activeCallId
-                );
+                if (ShinziNotificationPlugin.hasActiveCall) {
+                    ShinziNotificationPlugin.showOngoingCallNotificationNative(
+                            this,
+                            ShinziNotificationPlugin.activeCallCallerName,
+                            ShinziNotificationPlugin.activeCallAvatarUrl,
+                            ShinziNotificationPlugin.activeCallConvId,
+                            ShinziNotificationPlugin.activeCallId
+                    );
+                }
             } catch (Throwable ignored) {}
         }
     }
@@ -387,8 +389,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         super.onStop();
-        // Prevent WebView from being stopped during active VoIP calls
-        if (ShinziNotificationPlugin.hasActiveCall) {
+        // Prevent WebView from being stopped during active VoIP calls or background music
+        if (ShinziNotificationPlugin.hasActiveCall || ShinziNotificationPlugin.hasActiveMusic) {
             try {
                 WebView webView = getBridge().getWebView();
                 if (webView != null) {

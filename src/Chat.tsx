@@ -637,6 +637,8 @@ function isValidMediaUrl(url?: string | null): boolean {
   if (!url || typeof url !== 'string') return false;
   const lower = url.toLowerCase();
   if (
+    lower.includes('icon-192.png') ||
+    lower.includes('icon-512.png') ||
     lower.includes('video/') ||
     lower.includes('.mp4') ||
     lower.includes('.webm') ||
@@ -665,19 +667,22 @@ export function useResolvedAvatarUri(
 
   const [imageUri, setImageUri] = useState<string | null>(() => {
     if (isValidMediaUrl(photoURL)) {
-      return photoURL!;
+      return getAbsoluteApiUrl(photoURL!);
     }
     if (targetUid && avatarMemoryCache.has(targetUid)) {
-      return avatarMemoryCache.get(targetUid)!;
+      const cached = avatarMemoryCache.get(targetUid)!;
+      if (isValidMediaUrl(cached)) return cached;
     }
     if (typeof window !== 'undefined') {
       if (targetUid) {
         try {
           let localStored = localStorage.getItem(`shinzi_avatar_${targetUid}`);
-          if (localStored) {
+          if (localStored && isValidMediaUrl(localStored)) {
             localStored = getAbsoluteApiUrl(localStored);
             avatarMemoryCache.set(targetUid, localStored);
             return localStored;
+          } else if (localStored && (localStored.includes('icon-192') || localStored.includes('icon-512'))) {
+            localStorage.removeItem(`shinzi_avatar_${targetUid}`);
           }
         } catch {}
       }
@@ -811,12 +816,13 @@ export function useResolvedAvatarUri(
         }
 
         if (isValidMediaUrl(directUrl)) {
+          const resolvedDirect = getAbsoluteApiUrl(directUrl!);
           if (!cancelled) {
-            setImageUri(directUrl!);
+            setImageUri(resolvedDirect);
             if (targetUid) {
-              avatarMemoryCache.set(targetUid, directUrl!);
+              avatarMemoryCache.set(targetUid, resolvedDirect);
               try {
-                localStorage.setItem(`shinzi_avatar_${targetUid}`, directUrl!);
+                localStorage.setItem(`shinzi_avatar_${targetUid}`, resolvedDirect);
               } catch {}
             }
             setLoading(false);

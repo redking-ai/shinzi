@@ -41,13 +41,52 @@ class ShinziMusicService {
   private listeners: Set<MusicPlayerListener> = new Set();
   private pendingTrack: MusicTrack | null = null;
   private favorites: MusicTrack[] = [];
+  private userPaused = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
       this.loadFavorites();
       this.initYouTube();
       this.setupMediaSessionHandlers();
+      this.setupNativeMusicActionListener();
     }
+  }
+
+  private setupNativeMusicActionListener() {
+    window.addEventListener('shinzi:nativeMusicAction', (e: any) => {
+      const detail = e?.detail || {};
+      const action = detail.action;
+      if (action === 'play') {
+        this.resume();
+      } else if (action === 'pause') {
+        this.pause();
+      } else if (action === 'next') {
+        this.playNext();
+      } else if (action === 'prev') {
+        this.playPrevious();
+      } else if (action === 'seek' && typeof detail.seekToMs === 'number' && detail.seekToMs >= 0) {
+        this.seekTo(detail.seekToMs / 1000);
+      }
+    });
+  }
+
+  private syncNativeNotification(playing: boolean) {
+    try {
+      const plugin = (window as any).Capacitor?.Plugins?.ShinziNotification;
+      if (!plugin) return;
+      if (!this.currentTrack) {
+        plugin.stopMusicNotification?.().catch?.(() => {});
+        return;
+      }
+      plugin.startMusicNotification?.({
+        title: this.currentTrack.title,
+        artist: this.currentTrack.artist,
+        artworkUrl: this.currentTrack.thumbnail || '',
+        isPlaying: playing,
+        durationSec: Math.max(1, Math.round(this.duration || this.currentTrack.durationSeconds || 180)),
+        positionSec: Math.max(0, Math.round(this.currentTime || 0)),
+      }).catch?.(() => {});
+    } catch {}
   }
 
   private loadFavorites() {
@@ -141,18 +180,34 @@ class ShinziMusicService {
             const YT = (window as any).YT;
             if (!YT) return;
             if (event.data === YT.PlayerState.PLAYING) {
+              this.userPaused = false;
               this.isPlaying = true;
               this.duration = this.player.getDuration() || this.currentTrack?.durationSeconds || 180;
               this.startProgress();
               this.updateMediaSession(true);
+              this.syncNativeNotification(true);
               this.emit();
             } else if (
               event.data === YT.PlayerState.PAUSED ||
               event.data === YT.PlayerState.CUED
             ) {
+              // Prevent YouTube IFrame from auto-pausing when app moves to background
+              if (
+                event.data === YT.PlayerState.PAUSED &&
+                !this.userPaused &&
+                this.currentTrack &&
+                typeof document !== 'undefined' &&
+                document.hidden
+              ) {
+                try {
+                  this.player.playVideo();
+                  return;
+                } catch {}
+              }
               this.isPlaying = false;
               this.stopProgress();
               this.updateMediaSession(false);
+              this.syncNativeNotification(false);
               this.emit();
             } else if (event.data === YT.PlayerState.ENDED) {
               this.handleTrackEnded();
@@ -331,10 +386,12 @@ class ShinziMusicService {
     this.currentTrack = track;
     this.currentTime = 0;
     this.duration = track.durationSeconds || 180;
+    this.userPaused = false;
 
     if (!this.isReady || !this.player?.loadVideoById) {
       this.pendingTrack = track;
       this.isPlaying = true;
+      this.syncNativeNotification(true);
       this.emit();
       return;
     }
@@ -347,6 +404,7 @@ class ShinziMusicService {
       this.player.playVideo();
       this.isPlaying = true;
       this.updateMediaSession(true);
+      this.syncNativeNotification(true);
       this.emit();
     } catch (err) {
       console.error('Failed to play track:', err);
@@ -362,24 +420,28 @@ class ShinziMusicService {
   }
 
   public resume() {
+    this.userPaused = false;
     if (this.player?.playVideo) {
       try {
         this.player.playVideo();
         this.isPlaying = true;
         this.startProgress();
         this.updateMediaSession(true);
+        this.syncNativeNotification(true);
         this.emit();
       } catch {}
     }
   }
 
   public pause() {
+    this.userPaused = true;
     if (this.player?.pauseVideo) {
       try {
         this.player.pauseVideo();
         this.isPlaying = false;
         this.stopProgress();
         this.updateMediaSession(false);
+        this.syncNativeNotification(false);
         this.emit();
       } catch {}
     }

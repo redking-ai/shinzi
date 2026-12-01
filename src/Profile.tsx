@@ -166,7 +166,8 @@ useEffect(() => {
     if (user && typeof window !== 'undefined') {
       try {
         const local = localStorage.getItem(`shinzi_avatar_${user.uid}`);
-        if (local) return local;
+        if (local && !local.includes('icon-192') && !local.includes('icon-512')) return local;
+        if (local) localStorage.removeItem(`shinzi_avatar_${user.uid}`);
       } catch {}
     }
     const cached = user ? getCachedProfile(user.uid) : null;
@@ -606,6 +607,15 @@ useEffect(() => {
           }
 
           const finalUrl = getAbsoluteApiUrl(`/api/avatar?assetId=${encodeURIComponent(assetId)}`);
+          if (asset.dataUriPreview && typeof asset.dataUriPreview === 'string' && asset.dataUriPreview.startsWith('data:image/')) {
+            if (kind === 'profile' && currentUser?.uid && typeof window !== 'undefined') {
+              try {
+                localStorage.setItem(`shinzi_avatar_${currentUser.uid}`, finalUrl);
+              } catch {}
+            }
+            // Prefer instant dataUriPreview if /api/avatar is slow or offline, or return finalUrl
+            return finalUrl;
+          }
           if (kind === 'profile' && currentUser?.uid && typeof window !== 'undefined') {
             try {
               localStorage.setItem(`shinzi_avatar_${currentUser.uid}`, finalUrl);

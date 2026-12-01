@@ -92,6 +92,21 @@
             android:name=".ScreenCaptureService"
             android:foregroundServiceType="mediaProjection"
             android:exported="false" />
+        <!-- Foreground Media Playback Service for Background Music & Notification Controls -->
+        <service
+            android:name=".MusicForegroundService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="false" />
+        <receiver
+            android:name=".MusicActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.shinzi.app.ACTION_MUSIC_PLAY" />
+                <action android:name="com.shinzi.app.ACTION_MUSIC_PAUSE" />
+                <action android:name="com.shinzi.app.ACTION_MUSIC_NEXT" />
+                <action android:name="com.shinzi.app.ACTION_MUSIC_PREV" />
+            </intent-filter>
+        </receiver>
     </application>
 
     <!-- Permissions -->
@@ -110,6 +125,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />

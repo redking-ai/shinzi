@@ -77,6 +77,9 @@ public class ShinziNotificationPlugin extends Plugin {
     public static volatile String activeCallConvId = "";
     public static volatile String activeCallId = "";
 
+    // Track ongoing background music playback
+    public static volatile boolean hasActiveMusic = false;
+
     public static boolean isAppInForeground(Context context) {
         return isAppForeground;
     }
@@ -380,6 +383,47 @@ public class ShinziNotificationPlugin extends Plugin {
             clearCallNotificationNative(getContext());
         }
         call.resolve();
+    }
+
+    @PluginMethod
+    public void startMusicNotification(PluginCall call) {
+        String title = call.getString("title", "Shinzi Music");
+        String artist = call.getString("artist", "Playing");
+        String artworkUrl = call.getString("artworkUrl", "");
+        boolean isPlaying = Boolean.TRUE.equals(call.getBoolean("isPlaying", true));
+        long durationSec = call.getInt("durationSec", 180);
+        long positionSec = call.getInt("positionSec", 0);
+
+        hasActiveMusic = isPlaying;
+        MusicForegroundService.startOrUpdate(
+                getContext(),
+                title,
+                artist,
+                artworkUrl,
+                isPlaying,
+                durationSec,
+                positionSec
+        );
+        call.resolve(new JSObject().put("success", true));
+    }
+
+    @PluginMethod
+    public void stopMusicNotification(PluginCall call) {
+        hasActiveMusic = false;
+        MusicForegroundService.stop(getContext());
+        call.resolve(new JSObject().put("success", true));
+    }
+
+    public static void notifyMusicControl(String action, long seekToMs) {
+        ShinziNotificationPlugin plugin = getInstance();
+        if (plugin == null || plugin.getBridge() == null || plugin.getActivity() == null) return;
+        final String safeAction = action == null ? "" : action.replace("'", "");
+        final String js = "window.dispatchEvent(new CustomEvent('shinzi:nativeMusicAction', { detail: { action: '" + safeAction + "', seekToMs: " + seekToMs + " } }));";
+        plugin.getActivity().runOnUiThread(() -> {
+            try {
+                plugin.getBridge().eval(js, null);
+            } catch (Throwable ignored) {}
+        });
     }
 
     @PluginMethod

@@ -22,13 +22,46 @@ function isValidImageBuffer(buf: Buffer): boolean {
   return false;
 }
 
-function withTimeout<T>(promise: Promise<T>, ms = 2500): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms = 8000): Promise<T> {
   return Promise.race([
     promise,
     new Promise<T>((_, reject) =>
       setTimeout(() => reject(new Error("Firestore timeout")), ms)
     ),
   ]);
+}
+
+function notFoundResponse(status = 404): Response {
+  return new Response("Avatar unavailable", {
+    status,
+    headers: {
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+}
+
+function serveDataUriPreview(dataUri?: unknown): Response | null {
+  if (typeof dataUri !== "string" || !dataUri.startsWith("data:image/")) {
+    return null;
+  }
+  const commaIdx = dataUri.indexOf(",");
+  if (commaIdx === -1) return null;
+  const header = dataUri.slice(0, commaIdx);
+  const b64 = dataUri.slice(commaIdx + 1);
+  if (!b64) return null;
+  const mime = header.split(";")[0].replace("data:", "") || "image/jpeg";
+  const buf = Buffer.from(b64, "base64");
+  if (!isValidImageBuffer(buf)) return null;
+  return new Response(new Uint8Array(buf), {
+    status: 200,
+    headers: {
+      "Content-Type": mime,
+      "Content-Length": String(buf.length),
+      "Cache-Control": "public, max-age=3600, s-maxage=86400",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
 }
 
 export default {
@@ -116,7 +149,7 @@ export default {
       }
 
       if (!targetUid && !targetAssetId) {
-        return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+        return notFoundResponse(400);
       }
 
       // Check if user has a direct photoURL in firestore
@@ -149,7 +182,7 @@ export default {
       }
 
       if (!targetAssetId) {
-        return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+        return notFoundResponse(404);
       }
 
       if (avatarMemoryCache.has(targetAssetId)) {
@@ -170,11 +203,11 @@ export default {
       try {
         assetDoc = await withTimeout(adminDb.collection("assets").doc(targetAssetId).get());
       } catch (assetErr) {
-        return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+        return notFoundResponse(503);
       }
 
       if (!assetDoc || !assetDoc.exists) {
-        return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+        return notFoundResponse(404);
       }
 
       const asset = assetDoc.data();
@@ -211,12 +244,16 @@ export default {
           }
         } catch (cErr) {
           console.warn("Failed to read chunks within timeout:", cErr);
-          return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+          const previewRes = serveDataUriPreview(asset?.dataUriPreview);
+          if (previewRes) return previewRes;
+          return notFoundResponse(503);
         }
 
         const totalLength = fullBuffer.length;
         if (totalLength === 0) {
-          return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+          const previewRes = serveDataUriPreview(asset?.dataUriPreview);
+          if (previewRes) return previewRes;
+          return notFoundResponse(404);
         }
         const rangeHeader = request.headers.get("Range") || request.headers.get("range");
 
@@ -386,20 +423,24 @@ export default {
           }
         } catch {}
 
-        // Fallback gracefully to default avatar instead of returning broken HTML or 404 text
-        return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+        const previewRes = serveDataUriPreview(asset?.dataUriPreview);
+        if (previewRes) return previewRes;
+        return notFoundResponse(502);
       }
 
       const driveContentType = driveRes.headers.get("content-type") || "";
       if (driveContentType && !driveContentType.toLowerCase().startsWith("image/") && !driveContentType.toLowerCase().startsWith("video/") && !driveContentType.toLowerCase().startsWith("application/octet-stream")) {
-        // Drive API returned non-image content (such as error HTML/JSON)
-        return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+        const previewRes = serveDataUriPreview(asset?.dataUriPreview);
+        if (previewRes) return previewRes;
+        return notFoundResponse(502);
       }
 
       const arrayBuffer = await driveRes.arrayBuffer();
       const fullBuffer = Buffer.from(arrayBuffer);
       if (!isValidImageBuffer(fullBuffer)) {
-        return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+        const previewRes = serveDataUriPreview(asset?.dataUriPreview);
+        if (previewRes) return previewRes;
+        return notFoundResponse(502);
       }
       const totalLength = fullBuffer.length;
       const rangeHeader = request.headers.get("Range") || request.headers.get("range");
@@ -457,7 +498,7 @@ export default {
           avatarMemoryCache.delete(targetAssetId);
         }
       }
-      return Response.redirect("https://shinzi.vercel.app/icon-192.png", 302);
+      return notFoundResponse(500);
     }
   },
 };
