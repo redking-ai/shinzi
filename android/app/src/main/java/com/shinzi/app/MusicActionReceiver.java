@@ -15,9 +15,9 @@ public class MusicActionReceiver extends BroadcastReceiver {
         if (intent == null || intent.getAction() == null) return;
         String action = intent.getAction();
         if (ACTION_PLAY.equals(action)) {
-            ShinziNotificationPlugin.notifyMusicControl("play", -1);
+            MusicForegroundService.sendCommand(context, MusicForegroundService.ACTION_RESUME, -1);
         } else if (ACTION_PAUSE.equals(action)) {
-            ShinziNotificationPlugin.notifyMusicControl("pause", -1);
+            MusicForegroundService.sendCommand(context, MusicForegroundService.ACTION_PAUSE, -1);
         } else if (ACTION_NEXT.equals(action)) {
             ShinziNotificationPlugin.notifyMusicControl("next", -1);
         } else if (ACTION_PREV.equals(action)) {

@@ -386,24 +386,43 @@ public class ShinziNotificationPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void startMusicNotification(PluginCall call) {
+    public void musicPlayTrack(PluginCall call) {
+        String videoId = call.getString("videoId", "");
         String title = call.getString("title", "Shinzi Music");
         String artist = call.getString("artist", "Playing");
         String artworkUrl = call.getString("artworkUrl", "");
-        boolean isPlaying = Boolean.TRUE.equals(call.getBoolean("isPlaying", true));
         long durationSec = call.getInt("durationSec", 180);
-        long positionSec = call.getInt("positionSec", 0);
 
-        hasActiveMusic = isPlaying;
-        MusicForegroundService.startOrUpdate(
+        hasActiveMusic = true;
+        MusicForegroundService.playTrack(
                 getContext(),
+                videoId,
                 title,
                 artist,
                 artworkUrl,
-                isPlaying,
-                durationSec,
-                positionSec
+                durationSec
         );
+        call.resolve(new JSObject().put("success", true));
+    }
+
+    @PluginMethod
+    public void musicPause(PluginCall call) {
+        hasActiveMusic = false;
+        MusicForegroundService.sendCommand(getContext(), MusicForegroundService.ACTION_PAUSE, -1);
+        call.resolve(new JSObject().put("success", true));
+    }
+
+    @PluginMethod
+    public void musicResume(PluginCall call) {
+        hasActiveMusic = true;
+        MusicForegroundService.sendCommand(getContext(), MusicForegroundService.ACTION_RESUME, -1);
+        call.resolve(new JSObject().put("success", true));
+    }
+
+    @PluginMethod
+    public void musicSeek(PluginCall call) {
+        long positionSec = Math.max(0L, Math.round(call.getDouble("positionSec", 0.0)));
+        MusicForegroundService.sendCommand(getContext(), MusicForegroundService.ACTION_SEEK, positionSec);
         call.resolve(new JSObject().put("success", true));
     }
 
@@ -412,6 +431,18 @@ public class ShinziNotificationPlugin extends Plugin {
         hasActiveMusic = false;
         MusicForegroundService.stop(getContext());
         call.resolve(new JSObject().put("success", true));
+    }
+
+    public static void notifyMusicSync(boolean isPlaying, double currentSec, double durationSec) {
+        ShinziNotificationPlugin plugin = getInstance();
+        if (plugin == null || plugin.getBridge() == null || plugin.getActivity() == null) return;
+        final String js = "window.dispatchEvent(new CustomEvent('shinzi:nativeMusicSync', { detail: { isPlaying: "
+                + isPlaying + ", currentTime: " + currentSec + ", duration: " + durationSec + " } }));";
+        plugin.getActivity().runOnUiThread(() -> {
+            try {
+                plugin.getBridge().eval(js, null);
+            } catch (Throwable ignored) {}
+        });
     }
 
     public static void notifyMusicControl(String action, long seekToMs) {

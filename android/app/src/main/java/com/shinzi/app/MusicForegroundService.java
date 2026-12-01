@@ -17,24 +17,41 @@ import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
 public class MusicForegroundService extends Service {
-    public static final String ACTION_UPDATE = "com.shinzi.app.MUSIC_UPDATE";
+    public static final String ACTION_PLAY_TRACK = "com.shinzi.app.MUSIC_PLAY_TRACK";
+    public static final String ACTION_PAUSE = "com.shinzi.app.MUSIC_PAUSE_CMD";
+    public static final String ACTION_RESUME = "com.shinzi.app.MUSIC_RESUME_CMD";
+    public static final String ACTION_SEEK = "com.shinzi.app.MUSIC_SEEK_CMD";
     public static final String ACTION_STOP = "com.shinzi.app.MUSIC_STOP";
     public static final String CHANNEL_ID = "shinzi_music_channel";
     public static final int NOTIF_ID = 9001;
+
+    private static MusicForegroundService sInstance = null;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private WebView bgWebView = null;
+    private boolean webViewReady = false;
+    private String pendingVideoId = null;
 
     private MediaSession mediaSession;
     private PowerManager.WakeLock wakeLock;
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
 
+    private String currentVideoId = "";
     private String currentTitle = "Shinzi Music";
     private String currentArtist = "Playing";
     private String currentArtworkUrl = "";
@@ -43,33 +60,43 @@ public class MusicForegroundService extends Service {
     private long currentDurationMs = 180000;
     private long currentPositionMs = 0;
 
-    public static void startOrUpdate(
+    public static void playTrack(
             Context context,
+            String videoId,
             String title,
             String artist,
             String artworkUrl,
-            boolean isPlaying,
-            long durationSec,
-            long positionSec
+            long durationSec
     ) {
-        if (context == null) return;
+        if (context == null || videoId == null || videoId.isEmpty()) return;
         try {
             Intent intent = new Intent(context, MusicForegroundService.class);
-            intent.setAction(ACTION_UPDATE);
+            intent.setAction(ACTION_PLAY_TRACK);
+            intent.putExtra("videoId", videoId);
             intent.putExtra("title", title);
             intent.putExtra("artist", artist);
             intent.putExtra("artworkUrl", artworkUrl);
-            intent.putExtra("isPlaying", isPlaying);
             intent.putExtra("durationMs", Math.max(1000L, durationSec * 1000L));
-            intent.putExtra("positionMs", Math.max(0L, positionSec * 1000L));
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent);
             } else {
                 context.startService(intent);
             }
         } catch (Throwable t) {
-            android.util.Log.e("MusicForegroundService", "Failed to start/update music service", t);
+            android.util.Log.e("MusicForegroundService", "Failed to start playTrack", t);
         }
+    }
+
+    public static void sendCommand(Context context, String action, long seekSec) {
+        if (context == null) return;
+        try {
+            Intent intent = new Intent(context, MusicForegroundService.class);
+            intent.setAction(action);
+            if (seekSec >= 0) {
+                intent.putExtra("seekSec", seekSec);
+            }
+            context.startService(intent);
+        } catch (Throwable ignored) {}
     }
 
     public static void stop(Context context) {
@@ -84,14 +111,192 @@ public class MusicForegroundService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        sInstance = this;
         createChannel();
         initMediaSession();
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        initBackgroundWebView();
     }
 
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    private void initBackgroundWebView() {
+        mainHandler.post(() -> {
+            try {
+                bgWebView = new WebView(getApplicationContext());
+                WebSettings ws = bgWebView.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setDomStorageEnabled(true);
+                ws.setMediaPlaybackRequiresUserGesture(false);
+                ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                bgWebView.layout(0, 0, 320, 180);
+                bgWebView.setWebViewClient(new WebViewClient());
+                bgWebView.addJavascriptInterface(new NativeMusicJsBridge(), "ShinziNativeBridge");
+
+                String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
+                        + "<body style='margin:0;background:#000;'>"
+                        + "<div id='player'></div>"
+                        + "<script src='https://www.youtube.com/iframe_api'></script>"
+                        + "<script>"
+                        + "var player = null;"
+                        + "var ready = false;"
+                        + "var pendingId = null;"
+                        + "var userPaused = false;"
+                        + "var isSeeking = false;"
+                        + "var progressTimer = null;"
+                        + "function onYouTubeIframeAPIReady() {"
+                        + "  player = new YT.Player('player', {"
+                        + "    width: '320', height: '180',"
+                        + "    playerVars: { autoplay: 1, controls: 0, playsinline: 1, rel: 0, origin: 'https://shinzi.vercel.app' },"
+                        + "    events: {"
+                        + "      onReady: function() {"
+                        + "        ready = true;"
+                        + "        player.setVolume(100);"
+                        + "        ShinziNativeBridge.onPlayerReady();"
+                        + "        if (pendingId) { var vid = pendingId; pendingId = null; loadTrack(vid); }"
+                        + "      },"
+                        + "      onStateChange: function(e) {"
+                        + "        if (!window.YT) return;"
+                        + "        if (e.data === YT.PlayerState.PLAYING) {"
+                        + "          userPaused = false;"
+                        + "          isSeeking = false;"
+                        + "          startTimer();"
+                        + "          var cur = player.getCurrentTime ? (player.getCurrentTime() || 0) : 0;"
+                        + "          var dur = player.getDuration ? (player.getDuration() || 0) : 0;"
+                        + "          ShinziNativeBridge.onStateChanged(true, cur, dur);"
+                        + "        } else if (e.data === YT.PlayerState.PAUSED) {"
+                        + "          if (isSeeking) return;"
+                        + "          stopTimer();"
+                        + "          var cur = player.getCurrentTime ? (player.getCurrentTime() || 0) : 0;"
+                        + "          var dur = player.getDuration ? (player.getDuration() || 0) : 0;"
+                        + "          ShinziNativeBridge.onStateChanged(false, cur, dur);"
+                        + "        } else if (e.data === YT.PlayerState.ENDED) {"
+                        + "          stopTimer();"
+                        + "          ShinziNativeBridge.onTrackEnded();"
+                        + "        }"
+                        + "      },"
+                        + "      onError: function(err) {"
+                        + "        ShinziNativeBridge.onTrackError(err ? err.data : -1);"
+                        + "      }"
+                        + "    }"
+                        + "  });"
+                        + "}"
+                        + "function startTimer() {"
+                        + "  stopTimer();"
+                        + "  progressTimer = setInterval(function() {"
+                        + "    if (player && player.getCurrentTime) {"
+                        + "      var cur = player.getCurrentTime() || 0;"
+                        + "      var dur = player.getDuration ? (player.getDuration() || 0) : 0;"
+                        + "      ShinziNativeBridge.onProgress(cur, dur);"
+                        + "    }"
+                        + "  }, 500);"
+                        + "}"
+                        + "function stopTimer() {"
+                        + "  if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }"
+                        + "}"
+                        + "function loadTrack(videoId) {"
+                        + "  userPaused = false;"
+                        + "  isSeeking = false;"
+                        + "  if (!ready || !player || !player.loadVideoById) { pendingId = videoId; return; }"
+                        + "  player.loadVideoById({ videoId: videoId, startSeconds: 0 });"
+                        + "}"
+                        + "function pauseTrack() {"
+                        + "  userPaused = true;"
+                        + "  if (player && player.pauseVideo) player.pauseVideo();"
+                        + "}"
+                        + "function resumeTrack() {"
+                        + "  userPaused = false;"
+                        + "  if (player && player.playVideo) player.playVideo();"
+                        + "}"
+                        + "function seekTrack(sec) {"
+                        + "  isSeeking = true;"
+                        + "  setTimeout(function() { isSeeking = false; }, 1200);"
+                        + "  if (player && player.seekTo) {"
+                        + "    player.seekTo(sec, true);"
+                        + "    if (!userPaused && player.playVideo) player.playVideo();"
+                        + "  }"
+                        + "}"
+                        + "</script></body></html>";
+
+                bgWebView.loadDataWithBaseURL("https://shinzi.vercel.app/", html, "text/html", "UTF-8", null);
+                bgWebView.onResume();
+                bgWebView.resumeTimers();
+            } catch (Throwable t) {
+                android.util.Log.e("MusicForegroundService", "Failed to init background WebView", t);
+            }
+        });
+    }
+
+    private class NativeMusicJsBridge {
+        @JavascriptInterface
+        public void onPlayerReady() {
+            webViewReady = true;
+            if (pendingVideoId != null && !pendingVideoId.isEmpty()) {
+                final String vid = pendingVideoId;
+                pendingVideoId = null;
+                evalPlayerJs("loadTrack('" + vid.replace("'", "") + "');");
+            }
+        }
+
+        @JavascriptInterface
+        public void onStateChanged(boolean playing, double currentSec, double durationSec) {
+            currentIsPlaying = playing;
+            ShinziNotificationPlugin.hasActiveMusic = playing;
+            currentPositionMs = Math.max(0L, Math.round(currentSec * 1000.0));
+            if (durationSec > 0) {
+                currentDurationMs = Math.round(durationSec * 1000.0);
+            }
+            if (playing) {
+                requestAudioFocus();
+                acquireWakeLock();
+            } else {
+                releaseWakeLock();
+            }
+            mainHandler.post(() -> {
+                updateMediaSessionState();
+                postForegroundNotification();
+                ShinziNotificationPlugin.notifyMusicSync(playing, currentSec, durationSec > 0 ? durationSec : (currentDurationMs / 1000.0));
+            });
+        }
+
+        @JavascriptInterface
+        public void onProgress(double currentSec, double durationSec) {
+            currentPositionMs = Math.max(0L, Math.round(currentSec * 1000.0));
+            if (durationSec > 0) {
+                currentDurationMs = Math.round(durationSec * 1000.0);
+            }
+            mainHandler.post(() -> {
+                ShinziNotificationPlugin.notifyMusicSync(currentIsPlaying, currentSec, durationSec > 0 ? durationSec : (currentDurationMs / 1000.0));
+                if (Math.round(currentSec) % 5 == 0) {
+                    updateMediaSessionState();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void onTrackEnded() {
+            mainHandler.post(() -> ShinziNotificationPlugin.notifyMusicControl("ended", -1));
+        }
+
+        @JavascriptInterface
+        public void onTrackError(int code) {
+            mainHandler.post(() -> ShinziNotificationPlugin.notifyMusicControl("next", -1));
+        }
+    }
+
+    private void evalPlayerJs(final String js) {
+        mainHandler.post(() -> {
+            if (bgWebView != null) {
+                try {
+                    bgWebView.onResume();
+                    bgWebView.resumeTimers();
+                    bgWebView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {}
+            }
+        });
     }
 
     private void createChannel() {
@@ -116,12 +321,12 @@ public class MusicForegroundService extends Service {
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
-                ShinziNotificationPlugin.notifyMusicControl("play", -1);
+                evalPlayerJs("resumeTrack();");
             }
 
             @Override
             public void onPause() {
-                ShinziNotificationPlugin.notifyMusicControl("pause", -1);
+                evalPlayerJs("pauseTrack();");
             }
 
             @Override
@@ -136,7 +341,9 @@ public class MusicForegroundService extends Service {
 
             @Override
             public void onSeekTo(long pos) {
-                ShinziNotificationPlugin.notifyMusicControl("seek", pos);
+                currentPositionMs = Math.max(0L, pos);
+                evalPlayerJs("seekTrack(" + (pos / 1000.0) + ");");
+                updateMediaSessionState();
             }
         });
         mediaSession.setActive(true);
@@ -155,7 +362,9 @@ public class MusicForegroundService extends Service {
                             .setAudioAttributes(attrs)
                             .setAcceptsDelayedFocusGain(true)
                             .setOnAudioFocusChangeListener(focusChange -> {
-                                // Keep playback resilient; only pause on permanent loss if desired
+                                if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                                    evalPlayerJs("pauseTrack();");
+                                }
                             })
                             .build();
                 }
@@ -188,40 +397,70 @@ public class MusicForegroundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || ACTION_STOP.equals(intent.getAction())) {
+            ShinziNotificationPlugin.hasActiveMusic = false;
             releaseWakeLock();
             if (mediaSession != null) {
                 mediaSession.setActive(false);
             }
+            evalPlayerJs("pauseTrack();");
             stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        if (ACTION_UPDATE.equals(intent.getAction())) {
+        String action = intent.getAction();
+        if (ACTION_PLAY_TRACK.equals(action)) {
+            String videoId = intent.getStringExtra("videoId");
             String title = intent.getStringExtra("title");
             String artist = intent.getStringExtra("artist");
             String artworkUrl = intent.getStringExtra("artworkUrl");
-            currentIsPlaying = intent.getBooleanExtra("isPlaying", false);
             currentDurationMs = intent.getLongExtra("durationMs", 180000L);
-            currentPositionMs = intent.getLongExtra("positionMs", 0L);
+            currentPositionMs = 0L;
+            currentIsPlaying = true;
+            ShinziNotificationPlugin.hasActiveMusic = true;
 
             if (title != null && !title.isEmpty()) currentTitle = title;
             if (artist != null && !artist.isEmpty()) currentArtist = artist;
 
-            if (currentIsPlaying) {
-                requestAudioFocus();
-                acquireWakeLock();
-            } else {
-                releaseWakeLock();
-            }
+            requestAudioFocus();
+            acquireWakeLock();
 
             updateMediaSessionState();
             postForegroundNotification();
 
             if (artworkUrl != null && !artworkUrl.isEmpty() && !artworkUrl.equals(currentArtworkUrl)) {
                 currentArtworkUrl = artworkUrl;
+                currentBitmap = null;
                 fetchArtworkAsync(artworkUrl);
             }
+
+            if (videoId != null && !videoId.isEmpty()) {
+                currentVideoId = videoId;
+                if (webViewReady) {
+                    evalPlayerJs("loadTrack('" + videoId.replace("'", "") + "');");
+                } else {
+                    pendingVideoId = videoId;
+                }
+            }
+        } else if (ACTION_PAUSE.equals(action)) {
+            currentIsPlaying = false;
+            ShinziNotificationPlugin.hasActiveMusic = false;
+            evalPlayerJs("pauseTrack();");
+            updateMediaSessionState();
+            postForegroundNotification();
+        } else if (ACTION_RESUME.equals(action)) {
+            currentIsPlaying = true;
+            ShinziNotificationPlugin.hasActiveMusic = true;
+            requestAudioFocus();
+            acquireWakeLock();
+            evalPlayerJs("resumeTrack();");
+            updateMediaSessionState();
+            postForegroundNotification();
+        } else if (ACTION_SEEK.equals(action)) {
+            long seekSec = intent.getLongExtra("seekSec", 0L);
+            currentPositionMs = Math.max(0L, seekSec * 1000L);
+            evalPlayerJs("seekTrack(" + seekSec + ");");
+            updateMediaSessionState();
         }
 
         return START_STICKY;
@@ -342,8 +581,10 @@ public class MusicForegroundService extends Service {
                     Bitmap bmp = BitmapFactory.decodeStream(is);
                     if (bmp != null && urlStr.equals(currentArtworkUrl)) {
                         currentBitmap = bmp;
-                        updateMediaSessionState();
-                        postForegroundNotification();
+                        mainHandler.post(() -> {
+                            updateMediaSessionState();
+                            postForegroundNotification();
+                        });
                     }
                 }
             } catch (Throwable ignored) {}
@@ -352,7 +593,14 @@ public class MusicForegroundService extends Service {
 
     @Override
     public void onDestroy() {
+        sInstance = null;
         releaseWakeLock();
+        if (bgWebView != null) {
+            try {
+                bgWebView.destroy();
+            } catch (Throwable ignored) {}
+            bgWebView = null;
+        }
         if (mediaSession != null) {
             try {
                 mediaSession.release();
