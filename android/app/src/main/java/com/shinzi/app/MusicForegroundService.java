@@ -146,6 +146,7 @@ public class MusicForegroundService extends Service {
                         + "var pendingId = null;"
                         + "var userPaused = false;"
                         + "var isSeeking = false;"
+                        + "var autoResumeRetries = 0;"
                         + "var progressTimer = null;"
                         + "function onYouTubeIframeAPIReady() {"
                         + "  player = new YT.Player('player', {"
@@ -163,12 +164,18 @@ public class MusicForegroundService extends Service {
                         + "        if (e.data === YT.PlayerState.PLAYING) {"
                         + "          userPaused = false;"
                         + "          isSeeking = false;"
+                        + "          autoResumeRetries = 0;"
                         + "          startTimer();"
                         + "          var cur = player.getCurrentTime ? (player.getCurrentTime() || 0) : 0;"
                         + "          var dur = player.getDuration ? (player.getDuration() || 0) : 0;"
                         + "          ShinziNativeBridge.onStateChanged(true, cur, dur);"
                         + "        } else if (e.data === YT.PlayerState.PAUSED) {"
                         + "          if (isSeeking) return;"
+                        + "          if (!userPaused && autoResumeRetries < 2) {"
+                        + "            autoResumeRetries++;"
+                        + "            setTimeout(function() { if (!userPaused && player && player.playVideo) player.playVideo(); }, 150);"
+                        + "            return;"
+                        + "          }"
                         + "          stopTimer();"
                         + "          var cur = player.getCurrentTime ? (player.getCurrentTime() || 0) : 0;"
                         + "          var dur = player.getDuration ? (player.getDuration() || 0) : 0;"
@@ -200,6 +207,7 @@ public class MusicForegroundService extends Service {
                         + "function loadTrack(videoId) {"
                         + "  userPaused = false;"
                         + "  isSeeking = false;"
+                        + "  autoResumeRetries = 0;"
                         + "  if (!ready || !player || !player.loadVideoById) { pendingId = videoId; return; }"
                         + "  player.loadVideoById({ videoId: videoId, startSeconds: 0 });"
                         + "}"
@@ -209,6 +217,7 @@ public class MusicForegroundService extends Service {
                         + "}"
                         + "function resumeTrack() {"
                         + "  userPaused = false;"
+                        + "  autoResumeRetries = 0;"
                         + "  if (player && player.playVideo) player.playVideo();"
                         + "}"
                         + "function seekTrack(sec) {"
@@ -250,7 +259,6 @@ public class MusicForegroundService extends Service {
                 currentDurationMs = Math.round(durationSec * 1000.0);
             }
             if (playing) {
-                requestAudioFocus();
                 acquireWakeLock();
             } else {
                 releaseWakeLock();
@@ -422,7 +430,6 @@ public class MusicForegroundService extends Service {
             if (title != null && !title.isEmpty()) currentTitle = title;
             if (artist != null && !artist.isEmpty()) currentArtist = artist;
 
-            requestAudioFocus();
             acquireWakeLock();
 
             updateMediaSessionState();
@@ -451,7 +458,6 @@ public class MusicForegroundService extends Service {
         } else if (ACTION_RESUME.equals(action)) {
             currentIsPlaying = true;
             ShinziNotificationPlugin.hasActiveMusic = true;
-            requestAudioFocus();
             acquireWakeLock();
             evalPlayerJs("resumeTrack();");
             updateMediaSessionState();
