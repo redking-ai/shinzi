@@ -44,7 +44,7 @@ function createWindow() {
   });
 
   // Always load live web app to guarantee 100% synchronization, fallback to dist/index.html
-  const liveUrl = 'https://shinzi.online';
+  const liveUrl = 'https://www.shinzi.online';
   mainWindow.loadURL(liveUrl).catch(() => {
     console.log('Falling back to local build...');
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));

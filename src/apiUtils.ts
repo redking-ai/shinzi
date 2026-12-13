@@ -15,10 +15,10 @@ export const getAbsoluteApiUrl = (url: string | null | undefined): string => {
     return url;
   }
   if (url.startsWith('/api/')) {
-    return `https://shinzi.online${url}`;
+    return `https://www.shinzi.online${url}`;
   }
   if (url.startsWith('api/')) {
-    return `https://shinzi.online/${url}`;
+    return `https://www.shinzi.online/${url}`;
   }
   return url;
 };

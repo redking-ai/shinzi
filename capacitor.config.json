@@ -3,7 +3,7 @@
   "appName": "Shinzi",
   "webDir": "dist",
   "server": {
-    "url": "https://shinzi.online",
+    "url": "https://www.shinzi.online",
     "cleartext": false,
     "allowNavigation": [
       "shinzi.online",

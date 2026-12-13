@@ -11,7 +11,10 @@ export function isAppOrDesktop(): boolean {
   const isCapacitor = Boolean(
     (window as any).Capacitor?.isNativePlatform?.() ||
     (window as any).Capacitor?.getPlatform?.() === 'android' ||
-    (window as any).Capacitor?.getPlatform?.() === 'ios'
+    (window as any).Capacitor?.getPlatform?.() === 'ios' ||
+    (window as any).ShinziMusic ||
+    (window as any).ShinziNotification ||
+    /; wv\)/i.test(navigator.userAgent)
   );
 
   const isElectron = Boolean(
