@@ -3,6 +3,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/api/music",
+      "destination": "/api/health"
+    },
+    {
       "source": "/((?!api/|hello\\.html$).*)",
       "destination": "/index.html"
     }

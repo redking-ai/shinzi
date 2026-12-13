@@ -1,8 +1,12 @@
 import { adminDb } from "./_lib/firebaseAdmin.js";
+import musicHandler from "./_lib/musicHandler.js";
 
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.searchParams.has("action")) {
+      return musicHandler.fetch(request);
+    }
     const checkFirebase = url.searchParams.get("firebase") === "1" || url.searchParams.get("check") === "firebase";
 
     if (checkFirebase) {
