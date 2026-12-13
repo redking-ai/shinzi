@@ -47,8 +47,13 @@ function cleanTrackTitle(title: string): string {
     .trim();
 }
 
-export async function fetchLyrics(title: string, artist: string): Promise<LyricsResult> {
-  const key = `${title}::${artist}`.toLowerCase();
+export async function fetchLyrics(
+  title: string,
+  artist: string,
+  durationSeconds?: number
+): Promise<LyricsResult> {
+  const durKey = durationSeconds ? `::${Math.round(durationSeconds)}` : '';
+  const key = `${title}::${artist}${durKey}`.toLowerCase();
   if (lyricsCache.has(key)) {
     return lyricsCache.get(key)!;
   }
@@ -79,7 +84,20 @@ export async function fetchLyrics(title: string, artist: string): Promise<Lyrics
       }
 
       if (Array.isArray(list) && list.length > 0) {
-        const best = list.find((item: any) => item.syncedLyrics) || list[0];
+        let best = list[0];
+        if (durationSeconds && durationSeconds > 10) {
+          // Match closest duration to avoid picking sped-up / nightcore / 2x-fast edits!
+          const sorted = [...list].sort((a: any, b: any) => {
+            const diffA = Math.abs((Number(a?.duration) || 0) - durationSeconds);
+            const diffB = Math.abs((Number(b?.duration) || 0) - durationSeconds);
+            const syncedPenaltyA = a?.syncedLyrics ? 0 : 15;
+            const syncedPenaltyB = b?.syncedLyrics ? 0 : 15;
+            return diffA + syncedPenaltyA - (diffB + syncedPenaltyB);
+          });
+          best = sorted[0];
+        } else {
+          best = list.find((item: any) => item.syncedLyrics) || list[0];
+        }
         if (best?.instrumental) {
           const resObj: LyricsResult = { synced: [], plain: [], instrumental: true, found: true };
           lyricsCache.set(key, resObj);

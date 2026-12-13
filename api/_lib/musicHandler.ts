@@ -56,24 +56,35 @@ function bestThumb(thumbnails: any[]): string {
   return url.startsWith('//') ? `https:${url}` : url;
 }
 
-function extractSongsFromItems(items: any[]): any[] {
+function extractSongsFromItems(items: any[], forceIsVideo = false): any[] {
   const results: any[] = [];
   for (const item of items) {
     const m = item?.musicResponsiveListItemRenderer;
     if (!m) continue;
 
     let videoId = m?.playlistItemData?.videoId || '';
+    const playNav =
+      m?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
+        ?.playNavigationEndpoint;
     if (!videoId) {
-      const nav =
-        m?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
-          ?.playNavigationEndpoint;
-      videoId = nav?.watchEndpoint?.videoId || '';
+      videoId = playNav?.watchEndpoint?.videoId || '';
     }
+    const flex0 = m?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0];
     if (!videoId) {
-      const flex0 = m?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0];
       videoId = flex0?.navigationEndpoint?.watchEndpoint?.videoId || '';
     }
     if (!videoId) continue;
+
+    const musicVideoType =
+      playNav?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig
+        ?.musicVideoType ||
+      flex0?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs
+        ?.watchEndpointMusicConfig?.musicVideoType ||
+      '';
+    const isVideo =
+      forceIsVideo ||
+      musicVideoType === 'MUSIC_VIDEO_TYPE_OMV' ||
+      musicVideoType === 'MUSIC_VIDEO_TYPE_UGC';
 
     const title = getText(m?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text);
     const subRuns = m?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
@@ -122,6 +133,7 @@ function extractSongsFromItems(items: any[]): any[] {
       thumbnail: thumb,
       duration: duration || '0:00',
       durationSeconds: durationSeconds || undefined,
+      isVideo,
     });
   }
   return results;
@@ -190,48 +202,98 @@ function findShelves(node: any, out: any[] = []): any[] {
 }
 
 async function handleSearch(query: string, type: string) {
-  // Songs param vs Community Playlists param
-  const param =
-    type === 'playlists'
-      ? 'EgWKAQIoAWoKEAMQBBAJEAoQBQ%3D%3D'
-      : 'EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D';
-
-  const data = await ytmFetch('search', { query, params: decodeURIComponent(param) });
-  const shelves = findShelves(data);
-  let allItems: any[] = [];
-  let continuation = '';
-
-  for (const s of shelves) {
-    if (Array.isArray(s.contents)) {
-      allItems.push(...s.contents);
+  if (type === 'playlists') {
+    const param = 'EgWKAQIoAWoKEAMQBBAJEAoQBQ%3D%3D';
+    const data = await ytmFetch('search', { query, params: decodeURIComponent(param) });
+    const shelves = findShelves(data);
+    let allItems: any[] = [];
+    let continuation = '';
+    for (const s of shelves) {
+      if (Array.isArray(s.contents)) allItems.push(...s.contents);
+      const cont = s?.continuations?.[0]?.nextContinuationData?.continuation;
+      if (cont && !continuation) continuation = cont;
     }
-    const cont = s?.continuations?.[0]?.nextContinuationData?.continuation;
-    if (cont && !continuation) continuation = cont;
+    let parsed = extractPlaylistsFromItems(allItems);
+    if (continuation && parsed.length < 40) {
+      try {
+        const nextData = await ytmFetch('search', { continuation });
+        const contItems = nextData?.continuationContents?.musicShelfContinuation?.contents || [];
+        const more = extractPlaylistsFromItems(contItems);
+        const seen = new Set(parsed.map((x: any) => x.id));
+        for (const m of more) {
+          if (!seen.has(m.id)) {
+            seen.add(m.id);
+            parsed.push(m);
+          }
+        }
+      } catch {}
+    }
+    return parsed.slice(0, 45);
   }
 
-  let parsed = type === 'playlists' ? extractPlaylistsFromItems(allItems) : extractSongsFromItems(allItems);
+  // Search BOTH Songs & Videos on YouTube Music so music videos appear too!
+  const songsParam = decodeURIComponent('EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D');
+  const videosParam = decodeURIComponent('EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D');
 
-  // Fetch 1 continuation page if under 40 items so we hit ~40-45 items!
-  if (continuation && parsed.length < 40) {
+  const [songsRes, videosRes] = await Promise.allSettled([
+    ytmFetch('search', { query, params: songsParam }),
+    ytmFetch('search', { query, params: videosParam }),
+  ]);
+
+  let songsList: any[] = [];
+  let continuation = '';
+  if (songsRes.status === 'fulfilled') {
+    const shelves = findShelves(songsRes.value);
+    const items: any[] = [];
+    for (const s of shelves) {
+      if (Array.isArray(s.contents)) items.push(...s.contents);
+      const cont = s?.continuations?.[0]?.nextContinuationData?.continuation;
+      if (cont && !continuation) continuation = cont;
+    }
+    songsList = extractSongsFromItems(items, false);
+  }
+
+  let videosList: any[] = [];
+  if (videosRes.status === 'fulfilled') {
+    const shelves = findShelves(videosRes.value);
+    const items: any[] = [];
+    for (const s of shelves) {
+      if (Array.isArray(s.contents)) items.push(...s.contents);
+    }
+    videosList = extractSongsFromItems(items, true);
+  }
+
+  // Interleave top videos with songs so both music and music videos appear naturally
+  const combined: any[] = [];
+  const seen = new Set<string>();
+  const maxLen = Math.max(songsList.length, videosList.length);
+  for (let i = 0; i < maxLen && combined.length < 45; i++) {
+    if (i < songsList.length && !seen.has(songsList[i].id)) {
+      seen.add(songsList[i].id);
+      combined.push(songsList[i]);
+    }
+    if (i < videosList.length && i < 15 && !seen.has(videosList[i].id)) {
+      seen.add(videosList[i].id);
+      combined.push(videosList[i]);
+    }
+  }
+
+  // Fetch 1 continuation page of songs if still under 40 items
+  if (continuation && combined.length < 40) {
     try {
       const nextData = await ytmFetch('search', { continuation });
-      const contItems =
-        nextData?.continuationContents?.musicShelfContinuation?.contents || [];
-      const more =
-        type === 'playlists'
-          ? extractPlaylistsFromItems(contItems)
-          : extractSongsFromItems(contItems);
-      const seen = new Set(parsed.map((x: any) => x.id));
+      const contItems = nextData?.continuationContents?.musicShelfContinuation?.contents || [];
+      const more = extractSongsFromItems(contItems, false);
       for (const m of more) {
-        if (!seen.has(m.id)) {
+        if (!seen.has(m.id) && combined.length < 45) {
           seen.add(m.id);
-          parsed.push(m);
+          combined.push(m);
         }
       }
     } catch {}
   }
 
-  return parsed.slice(0, 45);
+  return combined.slice(0, 45);
 }
 
 async function handlePlaylistBrowse(browseId: string) {

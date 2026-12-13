@@ -8,6 +8,7 @@ export interface MusicTrack {
   thumbnail: string;
   duration?: string;
   durationSeconds?: number;
+  isVideo?: boolean;
 }
 
 export interface UserMusicPlaylist {
@@ -290,21 +291,28 @@ class ShinziMusicService {
     this.emit();
   }
 
-  public removeFromUpNext(index: number) {
-    if (index >= 0 && index < this.upNextQueue.length) {
-      this.upNextQueue.splice(index, 1);
-      this.emit();
+  public removeFromUpNext(index: number, source: 'queued' | 'playlist' = 'queued') {
+    if (source === 'queued') {
+      if (index >= 0 && index < this.upNextQueue.length) {
+        this.upNextQueue.splice(index, 1);
+        this.emit();
+      }
+    } else if (source === 'playlist') {
+      if (index > this.currentIndex && index < this.queue.length) {
+        this.queue.splice(index, 1);
+        this.emit();
+      }
     }
   }
 
-  public getCombinedUpNext(): Array<{ track: MusicTrack; source: 'queued' | 'playlist'; queueIdx?: number }> {
-    const list: Array<{ track: MusicTrack; source: 'queued' | 'playlist'; queueIdx?: number }> = [];
+  public getCombinedUpNext(): Array<{ track: MusicTrack; source: 'queued' | 'playlist'; queueIdx: number }> {
+    const list: Array<{ track: MusicTrack; source: 'queued' | 'playlist'; queueIdx: number }> = [];
     this.upNextQueue.forEach((t, idx) => {
       list.push({ track: t, source: 'queued', queueIdx: idx });
     });
     if (this.queue.length > 0 && this.currentIndex >= 0) {
       for (let i = this.currentIndex + 1; i < this.queue.length; i++) {
-        list.push({ track: this.queue[i], source: 'playlist' });
+        list.push({ track: this.queue[i], source: 'playlist', queueIdx: i });
       }
     }
     return list;

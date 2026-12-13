@@ -8,6 +8,7 @@ export interface MusicSearchResult {
   thumbnail: string;
   duration: string;
   durationSeconds?: number;
+  isVideo?: boolean;
 }
 
 export interface MusicPlaylistResult {

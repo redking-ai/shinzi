@@ -105,6 +105,8 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
   const lyricsScrollRef = useRef<HTMLDivElement>(null);
   const userScrolledLyrics = useRef(false);
   const userScrollResetTimer = useRef<any>(null);
+  const swipeStartY = useRef<number>(0);
+  const didSwipeRef = useRef<boolean>(false);
 
   // Swipe-to-queue tracking
   const swipeStartX = useRef<number>(0);
@@ -190,7 +192,11 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
     if (!showLyricsSheet || !playerState.currentTrack) return;
     let cancelled = false;
     setLoadingLyrics(true);
-    fetchLyrics(playerState.currentTrack.title, playerState.currentTrack.artist)
+    fetchLyrics(
+      playerState.currentTrack.title,
+      playerState.currentTrack.artist,
+      playerState.duration || playerState.currentTrack.durationSeconds
+    )
       .then((res) => {
         if (!cancelled) setLyricsData(res);
       })
@@ -216,7 +222,7 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
   const getActiveLyricIndex = (lines: Array<{ timeSec: number; text: string }>, cur: number) => {
     let idx = -1;
     for (let i = 0; i < lines.length; i++) {
-      if (cur >= lines[i].timeSec - 0.25) idx = i;
+      if (cur >= lines[i].timeSec) idx = i;
       else break;
     }
     return idx;
@@ -256,6 +262,8 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
   // Swipe-Right to Add to Queue (SoundCloud style)
   const onRowTouchStart = (id: string, e: React.TouchEvent) => {
     swipeStartX.current = e.touches[0].clientX;
+    swipeStartY.current = e.touches[0].clientY;
+    didSwipeRef.current = false;
     setSwipingId(id);
     setSwipeOffset(0);
   };
@@ -263,15 +271,27 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
   const onRowTouchMove = (id: string, e: React.TouchEvent) => {
     if (swipingId !== id) return;
     const dx = e.touches[0].clientX - swipeStartX.current;
-    if (dx > 0) {
-      setSwipeOffset(Math.min(dx, 90));
+    const dy = Math.abs(e.touches[0].clientY - swipeStartY.current);
+    if (dy > 24 && dx < 20) {
+      setSwipingId(null);
+      setSwipeOffset(0);
+      return;
+    }
+    if (dx > 8) {
+      didSwipeRef.current = true;
+      setSwipeOffset(Math.min(dx, 92));
     }
   };
 
   const onRowTouchEnd = (track: MusicTrack) => {
-    if (swipeOffset > 55) {
+    if (swipeOffset > 48) {
       shinziMusicService.addToQueue(track);
       triggerQueueToast(`Queued "${track.title}"`);
+      setTimeout(() => {
+        didSwipeRef.current = false;
+      }, 150);
+    } else {
+      didSwipeRef.current = false;
     }
     setSwipingId(null);
     setSwipeOffset(0);
@@ -345,45 +365,55 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
     const isSwipingThis = swipingId === track.id;
 
     return (
-      <div
-        key={`${track.id}_${indexNum ?? ''}`}
-        className={`sh-music-track-row ${isPlayingThis ? 'playing' : ''}`}
-        style={isSwipingThis && swipeOffset > 0 ? { transform: `translateX(${swipeOffset}px)` } : undefined}
-        onTouchStart={(e) => onRowTouchStart(track.id, e)}
-        onTouchMove={(e) => onRowTouchMove(track.id, e)}
-        onTouchEnd={() => onRowTouchEnd(track)}
-        onClick={() => handlePlayTrack(track, queueList)}
-      >
-        {typeof indexNum === 'number' && (
-          <span className="sh-track-rank-num">{indexNum}</span>
-        )}
-        <div className="sh-track-thumb-box">
-          <img src={track.thumbnail} alt={track.title} loading="lazy" />
-          <div className="sh-track-play-badge">
-            {isPlayingThis ? (
-              <div className="sh-music-bars">
-                <span className="sh-bar" />
-                <span className="sh-bar" />
-                <span className="sh-bar" />
-              </div>
-            ) : (
-              <Play size={14} fill="#fff" />
-            )}
+      <div key={`${track.id}_${indexNum ?? ''}`} className="sh-track-swipe-wrap">
+        <div
+          className="sh-track-swipe-bg"
+          style={{
+            opacity: isSwipingThis && swipeOffset > 8 ? Math.min(1, swipeOffset / 50) : 0,
+          }}
+        >
+          <ListPlus size={16} />
+          <span>Queue</span>
+        </div>
+        <div
+          className={`sh-music-track-row ${isPlayingThis ? 'playing' : ''}`}
+          style={{
+            transform: isSwipingThis && swipeOffset > 0 ? `translateX(${swipeOffset}px)` : 'translateX(0)',
+            transition: isSwipingThis && swipeOffset > 0 ? 'none' : 'transform 0.22s ease, background-color 0.15s ease',
+          }}
+          onTouchStart={(e) => onRowTouchStart(track.id, e)}
+          onTouchMove={(e) => onRowTouchMove(track.id, e)}
+          onTouchEnd={() => onRowTouchEnd(track)}
+          onClick={() => {
+            if (didSwipeRef.current) return;
+            handlePlayTrack(track, queueList);
+          }}
+        >
+          {typeof indexNum === 'number' && (
+            <span className="sh-track-rank-num">{indexNum}</span>
+          )}
+          <div className="sh-track-thumb-box">
+            <img src={track.thumbnail} alt={track.title} loading="lazy" />
+            <div className="sh-track-play-badge">
+              {isPlayingThis ? (
+                <div className="sh-music-bars">
+                  <span className="sh-bar" />
+                  <span className="sh-bar" />
+                  <span className="sh-bar" />
+                </div>
+              ) : (
+                <Play size={14} fill="#fff" />
+              )}
+            </div>
           </div>
-        </div>
 
-        <div className="sh-track-meta">
-          <span className="sh-track-title">{track.title}</span>
-          <span
-            className="sh-track-artist"
-            onClick={(e) => {
-              e.stopPropagation();
-              void openArtistPage(track.artist, track.artistId);
-            }}
-          >
-            {track.artist}
-          </span>
-        </div>
+          <div className="sh-track-meta">
+            <span className="sh-track-title">{track.title}</span>
+            <span className="sh-track-artist">
+              {track.artist}
+              {track.isVideo ? ' • Video' : ''}
+            </span>
+          </div>
 
         <div className="sh-track-actions">
           <button
@@ -408,6 +438,7 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
           >
             <Heart size={18} fill={isFav ? '#ffffff' : 'none'} />
           </button>
+        </div>
         </div>
       </div>
     );
@@ -1133,15 +1164,22 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
               {/* Artwork or Live Video Player */}
               <div className="sh-inner-artwork-container">
                 {playerState.isVideoMode ? (
-                  <iframe
-                    className="sh-inner-video-iframe"
-                    src={`https://www.youtube.com/embed/${playerState.currentTrack.id}?autoplay=1&start=${Math.floor(
-                      playerState.currentTime
-                    )}&playsinline=1&rel=0`}
-                    title={playerState.currentTrack.title}
-                    allow="autoplay; encrypted-media"
-                    allowFullScreen
-                  />
+                  playerState.currentTrack.isVideo ? (
+                    <iframe
+                      className="sh-inner-video-iframe"
+                      src={`https://www.youtube.com/embed/${playerState.currentTrack.id}?autoplay=1&start=${Math.floor(
+                        playerState.currentTime
+                      )}&playsinline=1&rel=0`}
+                      title={playerState.currentTrack.title}
+                      allow="autoplay; encrypted-media"
+                      allowFullScreen
+                    />
+                  ) : (
+                    <div className="sh-video-unavailable-box">
+                      <Tv size={36} opacity={0.65} />
+                      <span>Video unavailable</span>
+                    </div>
+                  )
                 ) : (
                   <img
                     src={playerState.currentTrack.thumbnail}
@@ -1485,19 +1523,17 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                             {item.source === 'queued' ? ' • Queued' : ''}
                           </span>
                         </div>
-                        {item.source === 'queued' && typeof item.queueIdx === 'number' && (
-                          <button
-                            type="button"
-                            className="sh-track-heart-btn"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              shinziMusicService.removeFromUpNext(item.queueIdx!);
-                            }}
-                            title="Remove from queue"
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className="sh-track-heart-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            shinziMusicService.removeFromUpNext(item.queueIdx, item.source);
+                          }}
+                          title="Remove from queue"
+                        >
+                          <Trash2 size={16} />
+                        </button>
                       </div>
                     ))
                   )}
