@@ -1,53 +1,97 @@
-// Shinzi Music Service - Full track playback with Native Android Background Service & Desktop MediaSession
+// Shinzi Music Service - Full player engine with Queue, Shuffle, Playlists, History, Video Mode, and Native Android Background Service
 
 export interface MusicTrack {
   id: string; // YouTube video ID
   title: string;
   artist: string;
+  artistId?: string;
   thumbnail: string;
   duration?: string;
   durationSeconds?: number;
 }
 
+export interface UserMusicPlaylist {
+  id: string;
+  name: string;
+  tracks: MusicTrack[];
+  createdAt: number;
+}
+
+export interface SavedExternalPlaylist {
+  id: string;
+  title: string;
+  author: string;
+  trackCount: number;
+  thumbnail: string;
+  tracks?: MusicTrack[];
+}
+
+export interface FollowedArtist {
+  id: string;
+  name: string;
+  avatar: string;
+}
+
+export interface MusicHistoryItem extends MusicTrack {
+  playedAt: number;
+}
+
 export interface MusicPlayerState {
   currentTrack: MusicTrack | null;
   isPlaying: boolean;
+  isBuffering: boolean;
   currentTime: number;
   duration: number;
   isShuffle: boolean;
   isRepeat: boolean;
-  queue: MusicTrack[];
+  isVideoMode: boolean;
+  queue: MusicTrack[]; // Context playlist/list
+  upNextQueue: MusicTrack[]; // Manually queued songs (swipe-right)
   currentIndex: number;
-  isExpanded: boolean; // Full inner player open/closed
+  isExpanded: boolean;
 }
 
 type MusicPlayerListener = (state: MusicPlayerState) => void;
 
 const FAVORITES_KEY = 'shinzi_music_favorites';
+const PLAYLISTS_KEY = 'shinzi_music_user_playlists';
+const SAVED_PLAYLISTS_KEY = 'shinzi_music_saved_playlists';
+const FOLLOWED_ARTISTS_KEY = 'shinzi_music_followed_artists';
+const HISTORY_KEY = 'shinzi_music_history';
 
 class ShinziMusicService {
   private player: any = null;
   private isReady = false;
   private currentTrack: MusicTrack | null = null;
   private isPlaying = false;
+  private isBuffering = false;
   private currentTime = 0;
   private duration = 0;
   private queue: MusicTrack[] = [];
+  private upNextQueue: MusicTrack[] = [];
+  private playHistoryStack: MusicTrack[] = [];
   private currentIndex = -1;
   private isShuffle = false;
   private isRepeat = false;
+  private isVideoMode = false;
   private isExpanded = false;
   private progressInterval: any = null;
   private listeners: Set<MusicPlayerListener> = new Set();
   private pendingTrack: MusicTrack | null = null;
+
   private favorites: MusicTrack[] = [];
+  private userPlaylists: UserMusicPlaylist[] = [];
+  private savedExternalPlaylists: SavedExternalPlaylist[] = [];
+  private followedArtists: FollowedArtist[] = [];
+  private playHistory: MusicHistoryItem[] = [];
+
   private userPaused = false;
   private isSeeking = false;
   private seekGuardTimer: any = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
-      this.loadFavorites();
+      this.loadAllStorage();
       if (this.isNativeAndroid()) {
         this.setupNativeListeners();
       } else {
@@ -62,20 +106,35 @@ class ShinziMusicService {
     return (window as any).Capacitor?.Plugins?.ShinziNotification || null;
   }
 
-  private isNativeAndroid(): boolean {
+  public isNativeAndroid(): boolean {
     const plugin = this.getNativePlugin();
     return Boolean(plugin && typeof plugin.musicPlayTrack === 'function');
   }
 
-  private loadFavorites() {
+  private loadAllStorage() {
     try {
-      const raw = localStorage.getItem(FAVORITES_KEY);
-      if (raw) {
-        this.favorites = JSON.parse(raw);
-      }
+      const favs = localStorage.getItem(FAVORITES_KEY);
+      if (favs) this.favorites = JSON.parse(favs);
+    } catch {}
+    try {
+      const pls = localStorage.getItem(PLAYLISTS_KEY);
+      if (pls) this.userPlaylists = JSON.parse(pls);
+    } catch {}
+    try {
+      const spl = localStorage.getItem(SAVED_PLAYLISTS_KEY);
+      if (spl) this.savedExternalPlaylists = JSON.parse(spl);
+    } catch {}
+    try {
+      const fa = localStorage.getItem(FOLLOWED_ARTISTS_KEY);
+      if (fa) this.followedArtists = JSON.parse(fa);
+    } catch {}
+    try {
+      const hist = localStorage.getItem(HISTORY_KEY);
+      if (hist) this.playHistory = JSON.parse(hist);
     } catch {}
   }
 
+  // --- Favorites ---
   public getFavorites(): MusicTrack[] {
     return this.favorites;
   }
@@ -98,14 +157,169 @@ class ShinziMusicService {
     return !exists;
   }
 
+  // --- User Playlists ---
+  public getUserPlaylists(): UserMusicPlaylist[] {
+    return this.userPlaylists;
+  }
+
+  public createPlaylist(name: string, initialTrack?: MusicTrack | null): UserMusicPlaylist {
+    const cleanName = name.trim() || 'My Playlist';
+    const pl: UserMusicPlaylist = {
+      id: `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      tracks: initialTrack ? [initialTrack] : [],
+      createdAt: Date.now(),
+    };
+    this.userPlaylists.unshift(pl);
+    this.saveUserPlaylists();
+    this.emit();
+    return pl;
+  }
+
+  public renamePlaylist(playlistId: string, newName: string) {
+    const clean = newName.trim();
+    if (!clean) return;
+    this.userPlaylists = this.userPlaylists.map((pl) =>
+      pl.id === playlistId ? { ...pl, name: clean } : pl
+    );
+    this.saveUserPlaylists();
+    this.emit();
+  }
+
+  public deletePlaylist(playlistId: string) {
+    this.userPlaylists = this.userPlaylists.filter((pl) => pl.id !== playlistId);
+    this.saveUserPlaylists();
+    this.emit();
+  }
+
+  public isTrackInPlaylist(playlistId: string, trackId: string): boolean {
+    const pl = this.userPlaylists.find((p) => p.id === playlistId);
+    return Boolean(pl && pl.tracks.some((t) => t.id === trackId));
+  }
+
+  public toggleTrackInPlaylist(playlistId: string, track: MusicTrack): boolean {
+    let added = false;
+    this.userPlaylists = this.userPlaylists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      const exists = pl.tracks.some((t) => t.id === track.id);
+      if (exists) {
+        added = false;
+        return { ...pl, tracks: pl.tracks.filter((t) => t.id !== track.id) };
+      } else {
+        added = true;
+        return { ...pl, tracks: [track, ...pl.tracks] };
+      }
+    });
+    this.saveUserPlaylists();
+    this.emit();
+    return added;
+  }
+
+  private saveUserPlaylists() {
+    try {
+      localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(this.userPlaylists));
+    } catch {}
+  }
+
+  // --- Saved External Playlists ---
+  public getSavedExternalPlaylists(): SavedExternalPlaylist[] {
+    return this.savedExternalPlaylists;
+  }
+
+  public isExternalPlaylistSaved(id: string): boolean {
+    return this.savedExternalPlaylists.some((p) => p.id === id);
+  }
+
+  public toggleSaveExternalPlaylist(pl: SavedExternalPlaylist): boolean {
+    const exists = this.isExternalPlaylistSaved(pl.id);
+    if (exists) {
+      this.savedExternalPlaylists = this.savedExternalPlaylists.filter((p) => p.id !== pl.id);
+    } else {
+      this.savedExternalPlaylists.unshift(pl);
+    }
+    try {
+      localStorage.setItem(SAVED_PLAYLISTS_KEY, JSON.stringify(this.savedExternalPlaylists));
+    } catch {}
+    this.emit();
+    return !exists;
+  }
+
+  // --- Followed Artists ---
+  public getFollowedArtists(): FollowedArtist[] {
+    return this.followedArtists;
+  }
+
+  public isArtistFollowed(name: string): boolean {
+    const lower = name.trim().toLowerCase();
+    return this.followedArtists.some((a) => a.name.trim().toLowerCase() === lower);
+  }
+
+  public toggleFollowArtist(artist: FollowedArtist): boolean {
+    const lower = artist.name.trim().toLowerCase();
+    const exists = this.followedArtists.some((a) => a.name.trim().toLowerCase() === lower);
+    if (exists) {
+      this.followedArtists = this.followedArtists.filter((a) => a.name.trim().toLowerCase() !== lower);
+    } else {
+      this.followedArtists.unshift(artist);
+    }
+    try {
+      localStorage.setItem(FOLLOWED_ARTISTS_KEY, JSON.stringify(this.followedArtists));
+    } catch {}
+    this.emit();
+    return !exists;
+  }
+
+  // --- Play History ---
+  public getPlayHistory(): MusicHistoryItem[] {
+    return this.playHistory;
+  }
+
+  private recordHistory(track: MusicTrack) {
+    const filtered = this.playHistory.filter((h) => h.id !== track.id);
+    filtered.unshift({ ...track, playedAt: Date.now() });
+    this.playHistory = filtered.slice(0, 60);
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(this.playHistory));
+    } catch {}
+  }
+
+  // --- Queue Management (SoundCloud-style swipe-right) ---
+  public addToQueue(track: MusicTrack) {
+    if (!track?.id) return;
+    this.upNextQueue.push(track);
+    this.emit();
+  }
+
+  public removeFromUpNext(index: number) {
+    if (index >= 0 && index < this.upNextQueue.length) {
+      this.upNextQueue.splice(index, 1);
+      this.emit();
+    }
+  }
+
+  public getCombinedUpNext(): Array<{ track: MusicTrack; source: 'queued' | 'playlist'; queueIdx?: number }> {
+    const list: Array<{ track: MusicTrack; source: 'queued' | 'playlist'; queueIdx?: number }> = [];
+    this.upNextQueue.forEach((t, idx) => {
+      list.push({ track: t, source: 'queued', queueIdx: idx });
+    });
+    if (this.queue.length > 0 && this.currentIndex >= 0) {
+      for (let i = this.currentIndex + 1; i < this.queue.length; i++) {
+        list.push({ track: this.queue[i], source: 'playlist' });
+      }
+    }
+    return list;
+  }
+
   private setupNativeListeners() {
     window.addEventListener('shinzi:nativeMusicSync', (e: any) => {
       const detail = e?.detail || {};
       if (typeof detail.isPlaying === 'boolean') {
         this.isPlaying = detail.isPlaying;
+        if (detail.isPlaying) this.isBuffering = false;
       }
       if (typeof detail.currentTime === 'number' && !this.isSeeking) {
         this.currentTime = detail.currentTime;
+        if (detail.currentTime > 0.2) this.isBuffering = false;
       }
       if (typeof detail.duration === 'number' && detail.duration > 0) {
         this.duration = detail.duration;
@@ -195,10 +409,15 @@ class ShinziMusicService {
             if (event.data === YT.PlayerState.PLAYING) {
               this.userPaused = false;
               this.isSeeking = false;
+              this.isBuffering = false;
               this.isPlaying = true;
-              this.duration = this.player.getDuration() || this.currentTrack?.durationSeconds || 180;
+              const realDur = this.player.getDuration?.() || 0;
+              if (realDur > 0) this.duration = realDur;
               this.startProgress();
               this.updateMediaSession(true);
+              this.emit();
+            } else if (event.data === YT.PlayerState.BUFFERING) {
+              this.isBuffering = true;
               this.emit();
             } else if (event.data === YT.PlayerState.PAUSED) {
               if (this.isSeeking) return;
@@ -209,6 +428,7 @@ class ShinziMusicService {
                 } catch {}
               }
               this.isPlaying = false;
+              this.isBuffering = false;
               this.stopProgress();
               this.updateMediaSession(false);
               this.emit();
@@ -218,6 +438,7 @@ class ShinziMusicService {
           },
           onError: (e: any) => {
             console.warn('Shinzi Music player error:', e);
+            this.isBuffering = false;
             this.playNext();
           },
         },
@@ -294,11 +515,11 @@ class ShinziMusicService {
         try {
           const cur = this.player.getCurrentTime() || 0;
           this.currentTime = cur;
-          const dur = this.player.getDuration() || this.duration;
+          const dur = this.player.getDuration?.() || 0;
           if (dur > 0) this.duration = dur;
           this.emit();
 
-          if (Math.floor(cur) % 5 === 0 && 'mediaSession' in navigator) {
+          if (Math.floor(cur) % 5 === 0 && 'mediaSession' in navigator && this.duration > 0) {
             try {
               navigator.mediaSession.setPositionState?.({
                 duration: Math.max(1, this.duration),
@@ -343,27 +564,35 @@ class ShinziMusicService {
     return {
       currentTrack: this.currentTrack,
       isPlaying: this.isPlaying,
+      isBuffering: this.isBuffering,
       currentTime: this.currentTime,
       duration: this.duration,
       isShuffle: this.isShuffle,
       isRepeat: this.isRepeat,
+      isVideoMode: this.isVideoMode,
       queue: this.queue,
+      upNextQueue: [...this.upNextQueue],
       currentIndex: this.currentIndex,
       isExpanded: this.isExpanded,
     };
   }
 
-  public playTrack(track: MusicTrack, queue?: MusicTrack[]) {
+  public playTrack(track: MusicTrack, queue?: MusicTrack[], fromHistoryBack = false) {
     if (!track?.id) return;
 
+    if (!fromHistoryBack && this.currentTrack && this.currentTrack.id !== track.id) {
+      this.playHistoryStack.push(this.currentTrack);
+      if (this.playHistoryStack.length > 50) this.playHistoryStack.shift();
+    }
+
     if (queue && queue.length > 0) {
-      this.queue = queue;
-      this.currentIndex = queue.findIndex((t) => t.id === track.id);
+      this.queue = [...queue];
+      this.currentIndex = this.queue.findIndex((t) => t.id === track.id);
       if (this.currentIndex === -1) {
         this.queue.unshift(track);
         this.currentIndex = 0;
       }
-    } else {
+    } else if (!fromHistoryBack) {
       if (this.queue.length === 0 || !this.queue.some((t) => t.id === track.id)) {
         this.queue = [track];
         this.currentIndex = 0;
@@ -374,9 +603,12 @@ class ShinziMusicService {
 
     this.currentTrack = track;
     this.currentTime = 0;
-    this.duration = track.durationSeconds || 180;
+    // Use real duration from track metadata immediately (never fake 3:00!)
+    this.duration = track.durationSeconds && track.durationSeconds > 0 ? track.durationSeconds : 0;
     this.userPaused = false;
     this.isSeeking = false;
+    this.isBuffering = true;
+    this.recordHistory(track);
 
     if (this.isNativeAndroid()) {
       this.isPlaying = true;
@@ -386,7 +618,7 @@ class ShinziMusicService {
         title: track.title,
         artist: track.artist,
         artworkUrl: track.thumbnail || '',
-        durationSec: Math.max(1, Math.round(this.duration)),
+        durationSec: Math.max(1, Math.round(this.duration || 180)),
       }).catch?.(() => {});
       return;
     }
@@ -460,11 +692,24 @@ class ShinziMusicService {
   }
 
   public playNext() {
+    // 1. Prioritize explicitly queued songs (swipe-right)
+    if (this.upNextQueue.length > 0) {
+      const nextQueued = this.upNextQueue.shift()!;
+      this.playTrack(nextQueued);
+      return;
+    }
+
     if (this.queue.length === 0) return;
 
     let nextIndex = this.currentIndex + 1;
     if (this.isShuffle) {
-      nextIndex = Math.floor(Math.random() * this.queue.length);
+      if (this.queue.length > 1) {
+        do {
+          nextIndex = Math.floor(Math.random() * this.queue.length);
+        } while (nextIndex === this.currentIndex);
+      } else {
+        nextIndex = 0;
+      }
     } else if (nextIndex >= this.queue.length) {
       nextIndex = 0;
     }
@@ -477,27 +722,30 @@ class ShinziMusicService {
   }
 
   public playPrevious() {
-    if (this.queue.length === 0) return;
-
     if (this.currentTime > 3) {
       this.seekTo(0);
       return;
     }
 
-    let prevIndex = this.currentIndex - 1;
-    if (prevIndex < 0) {
-      prevIndex = this.queue.length - 1;
+    // Play the previous song from exact playback history (handles queued song 56 -> song 2 -> back to 56!)
+    if (this.playHistoryStack.length > 0) {
+      const prevTrack = this.playHistoryStack.pop()!;
+      this.playTrack(prevTrack, undefined, true);
+      return;
     }
 
+    if (this.queue.length === 0) return;
+    let prevIndex = this.currentIndex - 1;
+    if (prevIndex < 0) prevIndex = this.queue.length - 1;
     this.currentIndex = prevIndex;
     const prevTrack = this.queue[prevIndex];
     if (prevTrack) {
-      this.playTrack(prevTrack, this.queue);
+      this.playTrack(prevTrack, this.queue, true);
     }
   }
 
   public seekTo(seconds: number) {
-    const target = Math.max(0, Math.min(seconds, this.duration || seconds));
+    const target = Math.max(0, this.duration > 0 ? Math.min(seconds, this.duration) : seconds);
     this.currentTime = target;
     this.isSeeking = true;
     if (this.seekGuardTimer) clearTimeout(this.seekGuardTimer);
@@ -517,7 +765,7 @@ class ShinziMusicService {
         if (!this.userPaused && this.player.playVideo) {
           this.player.playVideo();
         }
-        if ('mediaSession' in navigator && 'setPositionState' in navigator.mediaSession) {
+        if ('mediaSession' in navigator && 'setPositionState' in navigator.mediaSession && this.duration > 0) {
           try {
             navigator.mediaSession.setPositionState?.({
               duration: Math.max(1, this.duration),
@@ -537,6 +785,11 @@ class ShinziMusicService {
 
   public toggleRepeat() {
     this.isRepeat = !this.isRepeat;
+    this.emit();
+  }
+
+  public setVideoMode(enabled: boolean) {
+    this.isVideoMode = enabled;
     this.emit();
   }
 

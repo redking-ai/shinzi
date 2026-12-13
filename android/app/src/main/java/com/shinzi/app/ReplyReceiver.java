@@ -50,7 +50,7 @@ public class ReplyReceiver extends BroadcastReceiver {
                 final String finalSenderName = senderName;
                 new Thread(() -> {
                     try {
-                        URL url = new URL("https://shinzi.vercel.app/api/send-push");
+                        URL url = new URL("https://shinzi.online/api/send-push");
                         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                         conn.setRequestMethod("POST");
                         conn.setRequestProperty("Content-Type", "application/json");
@@ -136,7 +136,7 @@ public class ReplyReceiver extends BroadcastReceiver {
                 // 8. Content Intent on tap (opens specific chat)
                 Intent openIntent = new Intent(context, MainActivity.class);
                 openIntent.setAction(Intent.ACTION_VIEW);
-                String openUrl = "https://shinzi.vercel.app/chat?conv=" + convId;
+                String openUrl = "https://shinzi.online/chat?conv=" + convId;
                 if (!finalSenderUid.isEmpty()) {
                     openUrl += "&user=" + finalSenderUid;
                 }

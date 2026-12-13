@@ -1,6 +1,6 @@
 /**
  * apiUtils.ts
- * Ensures relative /api/ endpoints correctly route to https://shinzi.vercel.app
+ * Ensures relative /api/ endpoints correctly route to https://shinzi.online
  * when running inside Capacitor Android native webview.
  */
 
@@ -15,10 +15,10 @@ export const getAbsoluteApiUrl = (url: string | null | undefined): string => {
     return url;
   }
   if (url.startsWith('/api/')) {
-    return `https://shinzi.vercel.app${url}`;
+    return `https://shinzi.online${url}`;
   }
   if (url.startsWith('api/')) {
-    return `https://shinzi.vercel.app/${url}`;
+    return `https://shinzi.online/${url}`;
   }
   return url;
 };

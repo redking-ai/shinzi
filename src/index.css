@@ -39,6 +39,16 @@ textarea,
 select {
   font-size: 16px !important;
   touch-action: manipulation;
+  outline: none !important;
+}
+
+input:focus,
+input:focus-visible,
+textarea:focus,
+textarea:focus-visible,
+select:focus,
+select:focus-visible {
+  outline: none !important;
 }
 
 html {

@@ -12,7 +12,7 @@ async function getWebPush() {
     webpushInstance = (wp as any).default || wp;
     try {
       webpushInstance.setVapidDetails(
-        'mailto:support@shinzi.vercel.app',
+        'mailto:support@shinzi.online',
         VAPID_PUBLIC_KEY,
         VAPID_PRIVATE_KEY
       );
@@ -95,7 +95,7 @@ export default {
             const sData = senderDoc.data();
             replyAvatar = sData?.photoURL || (sData?.profileAssetId ? `/api/avatar?assetId=${sData.profileAssetId}` : `/api/avatar?uid=${senderUid}`);
             if (replyAvatar && replyAvatar.startsWith('/')) {
-              replyAvatar = 'https://shinzi.vercel.app' + replyAvatar;
+              replyAvatar = 'https://shinzi.online' + replyAvatar;
             }
           } catch {}
 
@@ -148,7 +148,7 @@ export default {
           } catch {}
         }
         if (pushAvatar && pushAvatar.startsWith('/')) {
-          pushAvatar = 'https://shinzi.vercel.app' + pushAvatar;
+          pushAvatar = 'https://shinzi.online' + pushAvatar;
         }
 
         const userDoc = await adminDb.collection('users').doc(recipientUid).get();

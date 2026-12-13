@@ -97,7 +97,7 @@ export default function NotificationManager({ currentUid }: NotificationManagerP
         try {
           // 1. Send to backend register-token endpoint (uses Firebase Admin SDK - bypasses Firestore rules)
           const apiBase = typeof window !== 'undefined' && window.location.origin.includes('localhost')
-            ? 'https://shinzi.vercel.app'
+            ? 'https://shinzi.online'
             : '';
           void fetch(`${apiBase}/api/register-token`, {
             method: 'POST',
@@ -250,7 +250,7 @@ export default function NotificationManager({ currentUid }: NotificationManagerP
               // Web Browser: Standard Web Push / ServiceWorker notification
               void dispatchOSNotification(senderName, {
                 body: previewText,
-                icon: senderAvatar ? (senderAvatar.startsWith('/') ? `https://shinzi.vercel.app${senderAvatar}` : senderAvatar) : '/icon-192.png',
+                icon: senderAvatar ? (senderAvatar.startsWith('/') ? `https://shinzi.online${senderAvatar}` : senderAvatar) : '/icon-192.png',
                 tag: `shinzi-${convId}-${messageId}`,
                 renotify: true,
                 data: {

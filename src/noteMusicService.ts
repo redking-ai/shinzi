@@ -1,13 +1,40 @@
+import { getAbsoluteApiUrl } from './apiUtils';
+
 export interface MusicSearchResult {
   id: string; // YouTube video ID
   title: string;
   artist: string;
+  artistId?: string;
   thumbnail: string;
   duration: string;
   durationSeconds?: number;
 }
 
+export interface MusicPlaylistResult {
+  id: string;
+  title: string;
+  author: string;
+  trackCount: number;
+  thumbnail: string;
+  tracks?: MusicSearchResult[];
+}
+
+export interface MusicArtistProfile {
+  id: string;
+  name: string;
+  avatar: string;
+  subscribers?: string;
+  topSongs: MusicSearchResult[];
+  albums: Array<{
+    id: string;
+    title: string;
+    year: string;
+    thumbnail: string;
+  }>;
+}
+
 const RECENTS_KEY = 'shinzi_music_recents';
+const SEARCH_HISTORY_KEY = 'shinzi_music_search_history';
 
 export function getRecentSearches(): MusicSearchResult[] {
   if (typeof window === 'undefined') return [];
@@ -30,14 +57,71 @@ export function saveRecentSearch(track: MusicSearchResult) {
   } catch {}
 }
 
+export function getMusicSearchHistory(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(SEARCH_HISTORY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+export function saveMusicSearchQuery(query: string) {
+  const q = query.trim();
+  if (typeof window === 'undefined' || !q) return;
+  try {
+    const list = getMusicSearchHistory().filter((item) => item.toLowerCase() !== q.toLowerCase());
+    list.unshift(q);
+    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list.slice(0, 20)));
+  } catch {}
+}
+
+export function removeMusicSearchQuery(query: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    const list = getMusicSearchHistory().filter((item) => item !== query);
+    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list));
+  } catch {}
+}
+
 export async function searchMusic(query: string): Promise<MusicSearchResult[]> {
   const trimmed = query.trim();
   if (!trimmed) {
-    // Return recent searches when query is empty (no hardcoded tracks)
     return getRecentSearches();
   }
 
-  // 1. Try Render backend first
+  // 1. Primary: YouTube Music Innertube API (/api/music) — pure music, 40-45 songs, real durations
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const res = await fetch(
+      getAbsoluteApiUrl(`/api/music?action=search&type=songs&q=${encodeURIComponent(trimmed)}`),
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.results) && data.results.length > 0) {
+        return data.results.map((item: any) => ({
+          id: String(item.id || ''),
+          title: cleanMusicTitle(String(item.title || 'Unknown Track')),
+          artist: String(item.artist || 'Unknown Artist'),
+          artistId: item.artistId ? String(item.artistId) : undefined,
+          thumbnail: String(item.thumbnail || `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`),
+          duration: String(item.duration || '0:00'),
+          durationSeconds: item.durationSeconds ? Number(item.durationSeconds) : undefined,
+        })).filter((t: MusicSearchResult) => Boolean(t.id));
+      }
+    }
+  } catch (err) {
+    console.warn('YTM /api/music search failed, trying fallback:', err);
+  }
+
+  // 2. Fallback: Render backend
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
@@ -52,7 +136,7 @@ export async function searchMusic(query: string): Promise<MusicSearchResult[]> {
       const list = data.results || data.items || data;
       if (Array.isArray(list) && list.length > 0) {
         return list.map((item: any) => {
-          let durationSeconds = 180;
+          let durationSeconds = 0;
           if (item.duration && typeof item.duration === 'string') {
             const parts = item.duration.split(':').map(Number);
             if (parts.length === 2) durationSeconds = parts[0] * 60 + parts[1];
@@ -71,17 +155,17 @@ export async function searchMusic(query: string): Promise<MusicSearchResult[]> {
               item.snippet?.thumbnails?.default?.url ||
               `https://img.youtube.com/vi/${item.id?.videoId || item.id}/hqdefault.jpg`
             ),
-            duration: String(item.duration || '3:00'),
-            durationSeconds,
+            duration: String(item.duration || ''),
+            durationSeconds: durationSeconds || undefined,
           };
-        }).filter(t => Boolean(t.id));
+        }).filter((t: MusicSearchResult) => Boolean(t.id));
       }
     }
   } catch (err) {
     console.warn('Render music search failed, trying fallback:', err);
   }
 
-  // 2. Try Vercel proxy fallback
+  // 3. Fallback: Vercel proxy
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
@@ -105,16 +189,71 @@ export async function searchMusic(query: string): Promise<MusicSearchResult[]> {
               item.snippet?.thumbnails?.high?.url ||
               `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
             ),
-            duration: '3:00',
-            durationSeconds: 180,
+            duration: '',
           };
-        }).filter(t => Boolean(t.id));
+        }).filter((t: MusicSearchResult) => Boolean(t.id));
       }
     }
   } catch (err) {
     console.warn('Vercel proxy music search failed:', err);
   }
 
+  return [];
+}
+
+export async function searchMusicPlaylists(query: string): Promise<MusicPlaylistResult[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  try {
+    const res = await fetch(
+      getAbsoluteApiUrl(`/api/music?action=search&type=playlists&q=${encodeURIComponent(trimmed)}`)
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.results)) return data.results;
+    }
+  } catch {}
+  return [];
+}
+
+export async function fetchMusicPlaylist(id: string): Promise<MusicPlaylistResult | null> {
+  try {
+    const res = await fetch(
+      getAbsoluteApiUrl(`/api/music?action=playlist&id=${encodeURIComponent(id)}`)
+    );
+    if (res.ok) {
+      const data = await res.json();
+      return data?.playlist || null;
+    }
+  } catch {}
+  return null;
+}
+
+export async function fetchArtistProfile(artistName: string, artistId?: string): Promise<MusicArtistProfile | null> {
+  try {
+    const res = await fetch(
+      getAbsoluteApiUrl(
+        `/api/music?action=artist&name=${encodeURIComponent(artistName)}${
+          artistId ? `&id=${encodeURIComponent(artistId)}` : ''
+        }`
+      )
+    );
+    if (res.ok) {
+      const data = await res.json();
+      return data?.artist || null;
+    }
+  } catch {}
+  return null;
+}
+
+export async function fetchMusicFeed(): Promise<MusicPlaylistResult[]> {
+  try {
+    const res = await fetch(getAbsoluteApiUrl(`/api/music?action=feed`));
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.playlists)) return data.playlists;
+    }
+  } catch {}
   return [];
 }
 

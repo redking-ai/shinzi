@@ -56,7 +56,7 @@ public class CallActionReceiver extends BroadcastReceiver {
                             String safeCallId = callId != null ? Uri.encode(callId) : "";
                             String callType = intent.getStringExtra("callType");
                             String safeType = callType != null ? Uri.encode(callType) : "voice";
-                            openApp.setData(Uri.parse("https://shinzi.vercel.app/call?id=" + safeCallId + "&conv=" + safeConv + "&caller=" + safeCaller + "&avatar=" + safeAvatar + "&type=" + safeType + "&autoAnswer=true"));
+                            openApp.setData(Uri.parse("https://shinzi.online/call?id=" + safeCallId + "&conv=" + safeConv + "&caller=" + safeCaller + "&avatar=" + safeAvatar + "&type=" + safeType + "&autoAnswer=true"));
                             openApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                             context.startActivity(openApp);
                         } catch (Exception ignored) {}
@@ -76,7 +76,7 @@ public class CallActionReceiver extends BroadcastReceiver {
                         final String targetConvId = intent.getStringExtra("convId");
                         new Thread(() -> {
                             try {
-                                java.net.URL url = new java.net.URL("https://shinzi.vercel.app/api/decline-call");
+                                java.net.URL url = new java.net.URL("https://shinzi.online/api/decline-call");
                                 java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
                                 conn.setRequestMethod("POST");
                                 conn.setRequestProperty("Content-Type", "application/json");
@@ -105,7 +105,7 @@ public class CallActionReceiver extends BroadcastReceiver {
                         final String targetConvId = intent.getStringExtra("convId");
                         new Thread(() -> {
                             try {
-                                java.net.URL url = new java.net.URL("https://shinzi.vercel.app/api/decline-call");
+                                java.net.URL url = new java.net.URL("https://shinzi.online/api/decline-call");
                                 java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
                                 conn.setRequestMethod("POST");
                                 conn.setRequestProperty("Content-Type", "application/json");

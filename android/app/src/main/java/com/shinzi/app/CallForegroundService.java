@@ -107,7 +107,7 @@ public class CallForegroundService extends Service {
 
             Intent openIntent = new Intent(this, MainActivity.class);
             openIntent.setAction(Intent.ACTION_VIEW);
-            openIntent.setData(Uri.parse("https://shinzi.vercel.app/call?id=" + Uri.encode(callId != null ? callId : "") + "&conv=" + Uri.encode(convId != null ? convId : "default")));
+            openIntent.setData(Uri.parse("https://shinzi.online/call?id=" + Uri.encode(callId != null ? callId : "") + "&conv=" + Uri.encode(convId != null ? convId : "default")));
             openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;

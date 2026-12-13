@@ -261,7 +261,7 @@ public class ShinziNotificationPlugin extends Plugin {
 
         Intent openIntent = new Intent(getContext(), MainActivity.class);
         openIntent.setAction(Intent.ACTION_VIEW);
-        openIntent.setData(Uri.parse("https://shinzi.vercel.app/call?id=" + callId + "&conv=" + convId));
+        openIntent.setData(Uri.parse("https://shinzi.online/call?id=" + callId + "&conv=" + convId));
         openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -671,7 +671,7 @@ public class ShinziNotificationPlugin extends Plugin {
 
             Intent openIntent = new Intent(context, MainActivity.class);
             openIntent.setAction(Intent.ACTION_VIEW);
-            openIntent.setData(Uri.parse("https://shinzi.vercel.app/call?id=" + Uri.encode(safeCallId) + "&conv=" + Uri.encode(safeConv) + "&caller=" + Uri.encode(safeCaller) + "&avatar=" + Uri.encode(safeAvatar) + "&type=" + Uri.encode(safeType)));
+            openIntent.setData(Uri.parse("https://shinzi.online/call?id=" + Uri.encode(safeCallId) + "&conv=" + Uri.encode(safeConv) + "&caller=" + Uri.encode(safeCaller) + "&avatar=" + Uri.encode(safeAvatar) + "&type=" + Uri.encode(safeType)));
             openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -1103,7 +1103,7 @@ public class ShinziNotificationPlugin extends Plugin {
                 // 7. Content Intent on tap (opens specific chat)
                 Intent openIntent = new Intent(context, MainActivity.class);
                 openIntent.setAction(Intent.ACTION_VIEW);
-                String openUrl = "https://shinzi.vercel.app/chat?conv=" + convId;
+                String openUrl = "https://shinzi.online/chat?conv=" + convId;
                 if (senderUid != null && !senderUid.isEmpty()) {
                     openUrl += "&user=" + senderUid;
                 }
@@ -1192,7 +1192,7 @@ public class ShinziNotificationPlugin extends Plugin {
 
         if (avatarUrl != null && !avatarUrl.isEmpty()) {
             if (avatarUrl.startsWith("/")) {
-                avatarUrl = "https://shinzi.vercel.app" + avatarUrl;
+                avatarUrl = "https://shinzi.online" + avatarUrl;
             }
         }
 

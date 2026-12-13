@@ -1,0 +1,386 @@
+// Vercel Serverless API: YouTube Music Innertube Scraper (Zero API Key)
+// Supports: Songs search (40-45 items), Playlists search, Playlist tracks, Artist profile (#1-#10 + Albums)
+
+const YTM_CONTEXT = {
+  client: {
+    clientName: 'WEB_REMIX',
+    clientVersion: '1.20241127.01.00',
+    hl: 'en',
+    gl: 'US',
+  },
+};
+
+const YTM_HEADERS = {
+  'Content-Type': 'application/json',
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+  Origin: 'https://music.youtube.com',
+  Referer: 'https://music.youtube.com/',
+};
+
+function jsonResponse(data: any, status = 200, maxAge = 600): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Cache-Control': `public, max-age=${maxAge}, s-maxage=${maxAge}`,
+    },
+  });
+}
+
+function getText(runsObj: any): string {
+  if (!runsObj) return '';
+  if (typeof runsObj === 'string') return runsObj;
+  if (runsObj.simpleText) return runsObj.simpleText;
+  if (Array.isArray(runsObj.runs)) {
+    return runsObj.runs.map((r: any) => r.text || '').join('');
+  }
+  return '';
+}
+
+function parseDurationSeconds(durText: string): number {
+  const clean = String(durText || '').trim();
+  const match = clean.match(/\b(\d{1,2}:)?\d{1,2}:\d{2}\b/);
+  if (!match) return 0;
+  const parts = match[0].split(':').map(Number);
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return 0;
+}
+
+function bestThumb(thumbnails: any[]): string {
+  if (!Array.isArray(thumbnails) || thumbnails.length === 0) return '';
+  const url = thumbnails[thumbnails.length - 1]?.url || thumbnails[0]?.url || '';
+  return url.startsWith('//') ? `https:${url}` : url;
+}
+
+function extractSongsFromItems(items: any[]): any[] {
+  const results: any[] = [];
+  for (const item of items) {
+    const m = item?.musicResponsiveListItemRenderer;
+    if (!m) continue;
+
+    let videoId = m?.playlistItemData?.videoId || '';
+    if (!videoId) {
+      const nav =
+        m?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
+          ?.playNavigationEndpoint;
+      videoId = nav?.watchEndpoint?.videoId || '';
+    }
+    if (!videoId) {
+      const flex0 = m?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0];
+      videoId = flex0?.navigationEndpoint?.watchEndpoint?.videoId || '';
+    }
+    if (!videoId) continue;
+
+    const title = getText(m?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text);
+    const subRuns = m?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+
+    let artist = '';
+    let artistId = '';
+    let duration = '';
+    let durationSeconds = 0;
+
+    for (const r of subRuns) {
+      const text = (r.text || '').trim();
+      if (!text || text === '•' || text === '&' || text === ',') continue;
+      const dur = parseDurationSeconds(text);
+      if (dur > 0) {
+        duration = text;
+        durationSeconds = dur;
+        continue;
+      }
+      const browseId = r?.navigationEndpoint?.browseEndpoint?.browseId || '';
+      if (browseId.startsWith('UC') && !artist) {
+        artist = text;
+        artistId = browseId;
+      } else if (!artist && !/^\d+[\d.,KMB]*\s*(plays|views)/i.test(text) && text !== 'Song' && text !== 'Video') {
+        artist = text;
+      }
+    }
+
+    if (!duration) {
+      const fixedDur = getText(m?.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text);
+      const parsed = parseDurationSeconds(fixedDur);
+      if (parsed > 0) {
+        duration = fixedDur.trim();
+        durationSeconds = parsed;
+      }
+    }
+
+    const thumb =
+      bestThumb(m?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails) ||
+      `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+    results.push({
+      id: videoId,
+      title: title || 'Unknown Track',
+      artist: artist || 'Unknown Artist',
+      artistId: artistId || undefined,
+      thumbnail: thumb,
+      duration: duration || '0:00',
+      durationSeconds: durationSeconds || undefined,
+    });
+  }
+  return results;
+}
+
+function extractPlaylistsFromItems(items: any[]): any[] {
+  const results: any[] = [];
+  for (const item of items) {
+    const m = item?.musicResponsiveListItemRenderer;
+    if (!m) continue;
+
+    const browseId = m?.navigationEndpoint?.browseEndpoint?.browseId || '';
+    if (!browseId) continue;
+
+    const title = getText(m?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text);
+    const subRuns = m?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+
+    let author = '';
+    let trackCount = 0;
+    for (const r of subRuns) {
+      const text = (r.text || '').trim();
+      if (!text || text === '•' || text === 'Playlist' || text === 'Album') continue;
+      const countMatch = text.match(/(\d+)\s*(songs|tracks)/i);
+      if (countMatch) {
+        trackCount = Number(countMatch[1]);
+      } else if (!author) {
+        author = text;
+      }
+    }
+
+    const thumb = bestThumb(m?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails);
+    results.push({
+      id: browseId,
+      title: title || 'Playlist',
+      author: author || 'YouTube Music',
+      trackCount,
+      thumbnail: thumb,
+    });
+  }
+  return results;
+}
+
+async function ytmFetch(endpoint: string, body: any) {
+  const res = await fetch(`https://music.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {
+    method: 'POST',
+    headers: YTM_HEADERS,
+    body: JSON.stringify({ context: YTM_CONTEXT, ...body }),
+  });
+  if (!res.ok) throw new Error(`YTM HTTP ${res.status}`);
+  return res.json();
+}
+
+function findShelves(node: any, out: any[] = []): any[] {
+  if (!node || typeof node !== 'object') return out;
+  if (node.musicShelfRenderer) out.push(node.musicShelfRenderer);
+  if (node.musicPlaylistShelfRenderer) out.push(node.musicPlaylistShelfRenderer);
+  if (node.musicCarouselShelfRenderer) out.push(node.musicCarouselShelfRenderer);
+  if (Array.isArray(node)) {
+    for (const item of node) findShelves(item, out);
+  } else {
+    for (const val of Object.values(node)) {
+      if (val && typeof val === 'object') findShelves(val, out);
+    }
+  }
+  return out;
+}
+
+async function handleSearch(query: string, type: string) {
+  // Songs param vs Community Playlists param
+  const param =
+    type === 'playlists'
+      ? 'EgWKAQIoAWoKEAMQBBAJEAoQBQ%3D%3D'
+      : 'EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D';
+
+  const data = await ytmFetch('search', { query, params: decodeURIComponent(param) });
+  const shelves = findShelves(data);
+  let allItems: any[] = [];
+  let continuation = '';
+
+  for (const s of shelves) {
+    if (Array.isArray(s.contents)) {
+      allItems.push(...s.contents);
+    }
+    const cont = s?.continuations?.[0]?.nextContinuationData?.continuation;
+    if (cont && !continuation) continuation = cont;
+  }
+
+  let parsed = type === 'playlists' ? extractPlaylistsFromItems(allItems) : extractSongsFromItems(allItems);
+
+  // Fetch 1 continuation page if under 40 items so we hit ~40-45 items!
+  if (continuation && parsed.length < 40) {
+    try {
+      const nextData = await ytmFetch('search', { continuation });
+      const contItems =
+        nextData?.continuationContents?.musicShelfContinuation?.contents || [];
+      const more =
+        type === 'playlists'
+          ? extractPlaylistsFromItems(contItems)
+          : extractSongsFromItems(contItems);
+      const seen = new Set(parsed.map((x: any) => x.id));
+      for (const m of more) {
+        if (!seen.has(m.id)) {
+          seen.add(m.id);
+          parsed.push(m);
+        }
+      }
+    } catch {}
+  }
+
+  return parsed.slice(0, 45);
+}
+
+async function handlePlaylistBrowse(browseId: string) {
+  const id = browseId.startsWith('VL') || browseId.startsWith('MPRE') ? browseId : `VL${browseId}`;
+  const data = await ytmFetch('browse', { browseId: id });
+  const header =
+    data?.header?.musicDetailHeaderRenderer ||
+    data?.header?.musicResponsiveHeaderRenderer ||
+    data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+      ?.sectionListRenderer?.contents?.[0]?.musicResponsiveHeaderRenderer;
+
+  const title = getText(header?.title) || 'Playlist';
+  const author =
+    getText(header?.subtitle) ||
+    getText(header?.straplineTextOne) ||
+    'Creator';
+  const thumbnail = bestThumb(
+    header?.thumbnail?.croppedSquareThumbnailRenderer?.thumbnail?.thumbnails ||
+      header?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails
+  );
+
+  const shelves = findShelves(data);
+  const items: any[] = [];
+  for (const s of shelves) {
+    if (Array.isArray(s.contents)) items.push(...s.contents);
+  }
+  const tracks = extractSongsFromItems(items);
+  return { id, title, author, thumbnail, tracks };
+}
+
+async function handleArtistBrowse(artistId: string, artistName: string) {
+  let targetId = artistId;
+  if (!targetId && artistName) {
+    const sData = await ytmFetch('search', {
+      query: artistName,
+      params: decodeURIComponent('EgWKAQIgAWoKEAMQBBAJEAoQBQ%3D%3D'),
+    });
+    const shelves = findShelves(sData);
+    for (const s of shelves) {
+      for (const c of s.contents || []) {
+        const bid = c?.musicResponsiveListItemRenderer?.navigationEndpoint?.browseEndpoint?.browseId;
+        if (bid && bid.startsWith('UC')) {
+          targetId = bid;
+          break;
+        }
+      }
+      if (targetId) break;
+    }
+  }
+
+  if (!targetId) {
+    // Fallback: search songs by artist name
+    const songs = await handleSearch(artistName, 'songs');
+    return {
+      id: '',
+      name: artistName,
+      avatar: songs[0]?.thumbnail || '',
+      subscribers: '',
+      topSongs: songs.slice(0, 10),
+      albums: [],
+    };
+  }
+
+  const data = await ytmFetch('browse', { browseId: targetId });
+  const header = data?.header?.musicImmersiveHeaderRenderer || data?.header?.musicVisualHeaderRenderer;
+  const name = getText(header?.title) || artistName || 'Artist';
+  const avatar = bestThumb(header?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails);
+  const subscribers = getText(header?.subscriptionButton?.subscribeButtonRenderer?.subscriberCountText);
+
+  const shelves = findShelves(data);
+  let topSongs: any[] = [];
+  const albums: any[] = [];
+
+  for (const s of shelves) {
+    const shelfTitle = getText(s?.title || s?.header?.musicCarouselShelfBasicHeaderRenderer?.title).toLowerCase();
+    if (s.contents && (shelfTitle.includes('song') || topSongs.length === 0)) {
+      const extracted = extractSongsFromItems(s.contents);
+      if (extracted.length > 0 && topSongs.length === 0) {
+        topSongs = extracted.slice(0, 10);
+      }
+    }
+    if (s.contents && (shelfTitle.includes('album') || shelfTitle.includes('single'))) {
+      for (const item of s.contents) {
+        const twoRow = item?.musicTwoRowItemRenderer;
+        if (!twoRow) continue;
+        const bid = twoRow?.navigationEndpoint?.browseEndpoint?.browseId || '';
+        if (!bid) continue;
+        albums.push({
+          id: bid,
+          title: getText(twoRow?.title),
+          year: getText(twoRow?.subtitle),
+          thumbnail: bestThumb(twoRow?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails),
+        });
+      }
+    }
+  }
+
+  if (topSongs.length === 0) {
+    topSongs = (await handleSearch(name, 'songs')).slice(0, 10);
+  }
+
+  return { id: targetId, name, avatar, subscribers, topSongs, albums };
+}
+
+export default {
+  async fetch(request: Request): Promise<Response> {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: YTM_HEADERS });
+    }
+    try {
+      const url = new URL(request.url);
+      const action = url.searchParams.get('action') || 'search';
+
+      if (action === 'search') {
+        const q = (url.searchParams.get('q') || '').trim();
+        const type = url.searchParams.get('type') || 'songs';
+        if (!q) return jsonResponse({ results: [] });
+        const results = await handleSearch(q, type);
+        return jsonResponse({ results }, 200, 900);
+      }
+
+      if (action === 'playlist') {
+        const id = (url.searchParams.get('id') || '').trim();
+        if (!id) return jsonResponse({ error: 'Missing playlist id' }, 400);
+        const playlist = await handlePlaylistBrowse(id);
+        return jsonResponse({ playlist }, 200, 900);
+      }
+
+      if (action === 'artist') {
+        const id = (url.searchParams.get('id') || '').trim();
+        const name = (url.searchParams.get('name') || '').trim();
+        if (!id && !name) return jsonResponse({ error: 'Missing artist id or name' }, 400);
+        const artist = await handleArtistBrowse(id, name);
+        return jsonResponse({ artist }, 200, 900);
+      }
+
+      if (action === 'feed') {
+        const queries = ['phonk top hits', 'chill lofi beats', 'trending viral hits', 'anime openings hits'];
+        const results = await Promise.allSettled(queries.map((q) => handleSearch(q, 'playlists')));
+        const playlists = results
+          .filter((r): r is PromiseFulfilledResult<any[]> => r.status === 'fulfilled')
+          .map((r) => r.value?.[0])
+          .filter(Boolean);
+        return jsonResponse({ playlists }, 200, 1800);
+      }
+
+      return jsonResponse({ error: 'Unknown action' }, 400);
+    } catch (err: any) {
+      return jsonResponse({ error: err?.message || 'Music API error' }, 500, 0);
+    }
+  },
+};

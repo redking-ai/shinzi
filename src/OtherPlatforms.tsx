@@ -370,7 +370,7 @@ export default function OtherPlatforms({ onBack }: OtherPlatformsProps) {
   const handleConnectYouTube = () => {
     if (!currentUser) return;
     setShowAddSheet(false);
-    const redirectUri = 'https://shinzi.vercel.app/';
+    const redirectUri = 'https://shinzi.online/';
     const scope = encodeURIComponent('https://www.googleapis.com/auth/youtube.readonly');
     // Notice: Do NOT use include_granted_scopes=true so Google does not bundle Drive permissions!
     const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${YOUTUBE_CLIENT_ID}&redirect_uri=${encodeURIComponent(
@@ -382,7 +382,7 @@ export default function OtherPlatforms({ onBack }: OtherPlatformsProps) {
   const handleConnectFacebook = () => {
     if (!currentUser) return;
     setShowAddSheet(false);
-    const redirectUri = 'https://shinzi.vercel.app/';
+    const redirectUri = 'https://shinzi.online/';
     const authUrl = `https://www.facebook.com/v20.0/dialog/oauth?client_id=${FACEBOOK_APP_ID}&redirect_uri=${encodeURIComponent(
       redirectUri
     )}&response_type=token&scope=public_profile,user_friends&state=facebook_${currentUser.uid}`;
@@ -393,7 +393,7 @@ export default function OtherPlatforms({ onBack }: OtherPlatformsProps) {
     // If running in Capacitor or on vercel, ensure it matches Spotify configuration
     const origin = window.location.origin;
     if (origin.includes('vercel.app')) {
-      return 'https://shinzi.vercel.app/';
+      return 'https://shinzi.online/';
     }
     if (origin.includes('web.app')) {
       return 'https://shinzi-fba29.web.app';

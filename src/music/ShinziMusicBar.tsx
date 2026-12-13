@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Play, Pause, SkipForward, X, Music } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Play, Pause, Heart, Music } from 'lucide-react';
 import { shinziMusicService, MusicPlayerState } from './shinziMusicService';
 import './ShinziMusicBar.css';
 
@@ -7,118 +7,69 @@ interface ShinziMusicBarProps {
   onOpenMusic: () => void;
 }
 
-export default function ShinziMusicBar({ onOpenMusic }: ShinziMusicBarProps) {
-  const [playerState, setPlayerState] = useState<MusicPlayerState>(shinziMusicService.getState());
-  const [isDismissed, setIsDismissed] = useState(false);
+export const ShinziMusicBar: React.FC<ShinziMusicBarProps> = ({ onOpenMusic }) => {
+  const [state, setState] = useState<MusicPlayerState>(() => shinziMusicService.getState());
 
   useEffect(() => {
-    const unsub = shinziMusicService.subscribe((state) => {
-      setPlayerState(state);
-      if (state.isPlaying) {
-        setIsDismissed(false);
-      }
-    });
-    return () => unsub();
+    const unsub = shinziMusicService.subscribe(setState);
+    return () => { unsub(); };
   }, []);
 
-  if (!playerState.currentTrack || isDismissed) {
-    return null;
-  }
+  if (!state.currentTrack) return null;
 
-  const handleTogglePlay = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    shinziMusicService.togglePlay();
+  const progressPct = state.duration > 0 ? Math.min(100, (state.currentTime / state.duration) * 100) : 0;
+  const isFav = shinziMusicService.isFavorite(state.currentTrack.id);
+
+  const handleOpenPlayer = () => {
+    shinziMusicService.setExpanded(true);
+    onOpenMusic();
   };
-
-  const handleNext = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    shinziMusicService.playNext();
-  };
-
-  const handleDismiss = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    shinziMusicService.pause();
-    setIsDismissed(true);
-  };
-
-  const currentDuration = playerState.duration || playerState.currentTrack?.durationSeconds || 180;
-  const progressRatio = currentDuration > 0
-    ? Math.min(1, Math.max(0, playerState.currentTime / currentDuration))
-    : 0;
 
   return (
-    <aside
-      className={`sh-global-music-bar ${playerState.isPlaying ? 'playing' : ''}`}
-      onClick={onOpenMusic}
-      title="Open Shinzi Music"
-      aria-label="Now playing music bar"
-    >
-      {/* Top thin progress line */}
-      <div className="sh-global-music-progress">
-        <div
-          className="sh-global-music-fill"
-          style={{ width: `${progressRatio * 100}%` }}
-        />
+    <div className="shm-mini-bar" onClick={handleOpenPlayer} role="button" tabIndex={0}>
+      {/* Pure White Top Progress Bar */}
+      <div className="shm-mini-progress-track">
+        <div className="shm-mini-progress-fill" style={{ width: `${progressPct}%` }} />
       </div>
 
-      <div className="sh-global-left">
-        <div className="sh-global-thumb">
-          {playerState.currentTrack.thumbnail ? (
-            <img
-              src={playerState.currentTrack.thumbnail}
-              alt={playerState.currentTrack.title}
-            />
+      <div className="shm-mini-content">
+        <div className="shm-mini-thumb-wrap">
+          {state.currentTrack.cover ? (
+            <img src={state.currentTrack.cover} alt="" className="shm-mini-thumb" />
           ) : (
-            <Music size={18} color="#fff" />
-          )}
-
-          {playerState.isPlaying && (
-            <div className="sh-global-bars">
-              <span className="sh-mini-bar" />
-              <span className="sh-mini-bar" />
-              <span className="sh-mini-bar" />
+            <div className="shm-mini-thumb shm-mini-thumb-fallback">
+              <Music size={16} />
             </div>
           )}
         </div>
 
-        <div className="sh-global-text">
-          <span className="sh-global-title">{playerState.currentTrack.title}</span>
-          <span className="sh-global-artist">{playerState.currentTrack.artist}</span>
+        <div className="shm-mini-info">
+          <div className="shm-mini-title">{state.currentTrack.title}</div>
+          <div className="shm-mini-artist">{state.currentTrack.artist}</div>
+        </div>
+
+        <div className="shm-mini-controls" onClick={(e) => e.stopPropagation()}>
+          <button
+            className={`shm-mini-btn ${isFav ? 'fav-active' : ''}`}
+            onClick={() => shinziMusicService.toggleFavorite(state.currentTrack!)}
+            aria-label={isFav ? 'Remove from Favorites' : 'Save to Favorites'}
+          >
+            <Heart size={18} fill={isFav ? '#ffffff' : 'none'} />
+          </button>
+
+          <button
+            className="shm-mini-btn shm-mini-play-btn"
+            onClick={() => shinziMusicService.togglePlay()}
+            aria-label={state.isPlaying ? 'Pause' : 'Play'}
+          >
+            {state.isPlaying ? (
+              <Pause size={18} fill="currentColor" />
+            ) : (
+              <Play size={18} fill="currentColor" style={{ marginLeft: 1 }} />
+            )}
+          </button>
         </div>
       </div>
-
-      <div className="sh-global-controls">
-        <button
-          type="button"
-          className="sh-global-btn play"
-          onClick={handleTogglePlay}
-          title={playerState.isPlaying ? 'Pause' : 'Play'}
-        >
-          {playerState.isPlaying ? (
-            <Pause size={16} fill="#fff" />
-          ) : (
-            <Play size={16} fill="#fff" style={{ marginLeft: 2 }} />
-          )}
-        </button>
-
-        <button
-          type="button"
-          className="sh-global-btn"
-          onClick={handleNext}
-          title="Next track"
-        >
-          <SkipForward size={16} />
-        </button>
-
-        <button
-          type="button"
-          className="sh-global-btn close"
-          onClick={handleDismiss}
-          title="Close player"
-        >
-          <X size={15} />
-        </button>
-      </div>
-    </aside>
+    </div>
   );
-}
+};

@@ -5,7 +5,7 @@ import {
   verifyOAuthState,
 } from "../_lib/driveOAuth.js";
 
-const SITE_URL = "https://shinzi.vercel.app";
+const SITE_URL = "https://shinzi.online";
 
 export default {
   async fetch(request: Request): Promise<Response> {

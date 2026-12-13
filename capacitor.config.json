@@ -3,9 +3,11 @@
   "appName": "Shinzi",
   "webDir": "dist",
   "server": {
-    "url": "https://shinzi.vercel.app",
+    "url": "https://shinzi.online",
     "cleartext": false,
     "allowNavigation": [
+      "shinzi.online",
+      "*.shinzi.online",
       "accounts.spotify.com",
       "*.spotify.com",
       "*.spotifycdn.com"

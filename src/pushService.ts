@@ -54,7 +54,7 @@ export async function subscribeToWebPush(uid: string): Promise<boolean> {
     const docId = hashEndpoint(subscription.endpoint);
 
     const apiBase = typeof window !== 'undefined' && window.location.origin.includes('localhost')
-      ? 'https://shinzi.vercel.app'
+      ? 'https://shinzi.online'
       : '';
 
     void fetch(`${apiBase}/api/register-token`, {
@@ -111,7 +111,7 @@ export async function sendWebPushToUser(params: {
   }
   try {
     const apiBase = typeof window !== 'undefined' && window.location.origin.includes('localhost')
-      ? 'https://shinzi.vercel.app'
+      ? 'https://shinzi.online'
       : '';
     void fetch(`${apiBase}/api/send-push`, {
       method: 'POST',

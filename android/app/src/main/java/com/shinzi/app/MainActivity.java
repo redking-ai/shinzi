@@ -79,7 +79,7 @@ public class MainActivity extends BridgeActivity {
                             String url = request.getUrl().toString();
                             if (url.startsWith("https://accounts.spotify.com") ||
                                 url.contains("spotify.com") ||
-                                url.startsWith("https://shinzi.vercel.app") ||
+                                url.startsWith("https://shinzi.online") ||
                                 url.startsWith("capacitor://") ||
                                 url.startsWith("shinzi://")) {
                                 return false;
@@ -93,7 +93,7 @@ public class MainActivity extends BridgeActivity {
                         if (url != null) {
                             if (url.startsWith("https://accounts.spotify.com") ||
                                 url.contains("spotify.com") ||
-                                url.startsWith("https://shinzi.vercel.app") ||
+                                url.startsWith("https://shinzi.online") ||
                                 url.startsWith("capacitor://") ||
                                 url.startsWith("shinzi://")) {
                                 return false;
@@ -119,7 +119,7 @@ public class MainActivity extends BridgeActivity {
                     @Override
                     public void onPageFinished(WebView view, String url) {
                         super.onPageFinished(view, url);
-                        if (url != null && url.startsWith("https://shinzi.vercel.app")) {
+                        if (url != null && url.startsWith("https://shinzi.online")) {
                             isShowingOfflineError = false;
                             restoreAuthSessionIfPresent(view, MainActivity.this);
                         }
@@ -137,7 +137,7 @@ public class MainActivity extends BridgeActivity {
                                     WebView wv = getBridge().getWebView();
                                     if (wv != null && isShowingOfflineError) {
                                         isShowingOfflineError = false;
-                                        wv.loadUrl("https://shinzi.vercel.app");
+                                        wv.loadUrl("https://shinzi.online");
                                     }
                                 });
                             }
@@ -282,7 +282,7 @@ public class MainActivity extends BridgeActivity {
                     try {
                         WebView webView = getBridge().getWebView();
                         if (webView != null) {
-                            webView.loadUrl("https://shinzi.vercel.app/?code=" + Uri.encode(spotifyCode));
+                            webView.loadUrl("https://shinzi.online/?code=" + Uri.encode(spotifyCode));
                         }
                     } catch (Exception ignored) {}
                 }, 300);
@@ -406,7 +406,7 @@ public class MainActivity extends BridgeActivity {
         isShowingOfflineError = true;
         runOnUiThread(() -> {
             try {
-                view.loadDataWithBaseURL("https://shinzi.vercel.app", getOfflineErrorHtml(), "text/html", "UTF-8", null);
+                view.loadDataWithBaseURL("https://shinzi.online", getOfflineErrorHtml(), "text/html", "UTF-8", null);
             } catch (Exception ignored) {}
         });
     }
@@ -446,7 +446,7 @@ public class MainActivity extends BridgeActivity {
                 + "  function retry() {"
                 + "    var btn = document.getElementById('retryBtn');"
                 + "    if (btn) { btn.innerText = 'Checking…'; btn.disabled = true; }"
-                + "    window.location.href = 'https://shinzi.vercel.app';"
+                + "    window.location.href = 'https://shinzi.online';"
                 + "  }"
                 + "  window.addEventListener('online', retry);"
                 + "</script>"

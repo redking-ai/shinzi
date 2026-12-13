@@ -151,7 +151,7 @@ public class MusicForegroundService extends Service {
                         + "function onYouTubeIframeAPIReady() {"
                         + "  player = new YT.Player('player', {"
                         + "    width: '320', height: '180',"
-                        + "    playerVars: { autoplay: 1, controls: 0, playsinline: 1, rel: 0, origin: 'https://shinzi.vercel.app' },"
+                        + "    playerVars: { autoplay: 1, controls: 0, playsinline: 1, rel: 0, origin: 'https://shinzi.online' },"
                         + "    events: {"
                         + "      onReady: function() {"
                         + "        ready = true;"
@@ -230,7 +230,7 @@ public class MusicForegroundService extends Service {
                         + "}"
                         + "</script></body></html>";
 
-                bgWebView.loadDataWithBaseURL("https://shinzi.vercel.app/", html, "text/html", "UTF-8", null);
+                bgWebView.loadDataWithBaseURL("https://shinzi.online/", html, "text/html", "UTF-8", null);
                 bgWebView.onResume();
                 bgWebView.resumeTimers();
             } catch (Throwable t) {

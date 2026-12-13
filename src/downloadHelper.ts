@@ -49,7 +49,7 @@ export const downloadToDevice = async (url: string, fileName: string): Promise<b
     if (typeof cap?.Plugins?.ShinziNotification?.downloadFile === 'function') {
       const fullUrl = url.startsWith('http')
         ? url
-        : new URL(url, (typeof window !== 'undefined' ? window.location.origin : 'https://shinzi.vercel.app')).href;
+        : new URL(url, (typeof window !== 'undefined' ? window.location.origin : 'https://shinzi.online')).href;
       await cap.Plugins.ShinziNotification.downloadFile({
         url: fullUrl,
         fileName: fileName || 'download',

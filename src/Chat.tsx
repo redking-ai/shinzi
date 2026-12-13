@@ -87,9 +87,6 @@ import {
 } from './emojiData';
 import OtherProfile from './OtherProfile';
 import NotesRow, { NoteFriendItem } from './NotesRow';
-import ShinziMusicModal from './music/ShinziMusicModal';
-import ShinziMusicBar from './music/ShinziMusicBar';
-import AppRequiredModal, { isAppOrDesktop } from './music/AppRequiredModal';
 import VoicePlayer from './VoicePlayer';
 import {
   GoogleStickerIcon,
@@ -1578,10 +1575,7 @@ export default function Chat({ onNavigate }: ChatProps) {
   const [showGroup, setShowGroup] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
 
-  // Shinzi Music state & admin gating
-  const [showShinziMusic, setShowShinziMusic] = useState(false);
-  const [showAppRequired, setShowAppRequired] = useState(false);
-
+  // Shinzi Music admin gating (modal & bar live globally in App.tsx)
   const isShinziAdmin = Boolean(
     profile?.isAdmin ||
     profile?.role === 'admin' ||
@@ -1594,10 +1588,8 @@ export default function Chat({ onNavigate }: ChatProps) {
   );
 
   const handleMusicClick = () => {
-    if (isAppOrDesktop()) {
-      setShowShinziMusic(true);
-    } else {
-      setShowAppRequired(true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shinzi:openMusic'));
     }
   };
 
@@ -6551,32 +6543,6 @@ const handleSearchMessage = async (target: Rec) => {
           </div>
         </div>
 
-        {/* Search Tab Row: Single grid Users / Recent */}
-        <div className="shc-search-tab-row">
-          {isSearching ? (
-            <div className="shc-search-tab-pill active">
-              Users ({searchResults.length})
-            </div>
-          ) : (
-            <>
-              <button
-                type="button"
-                className={`shc-search-tab-pill ${!showRecentSearches ? 'active' : ''}`}
-                onClick={() => setShowRecentSearches(false)}
-              >
-                Users
-              </button>
-              <button
-                type="button"
-                className={`shc-search-tab-pill ${showRecentSearches ? 'active' : ''}`}
-                onClick={() => setShowRecentSearches(true)}
-              >
-                Recent
-              </button>
-            </>
-          )}
-        </div>
-
         <div className="shc-list shc-padded shc-search-content">
           {!isSearching && showRecentSearches ? (
             /* Recent searches view */
@@ -8124,19 +8090,6 @@ const handleSearchMessage = async (target: Rec) => {
           }}
           onClose={() => setOpenDatePicker(null)}
         />
-      )}
-
-      {/* Global Floating Mini Player Bar across Chat */}
-      <ShinziMusicBar onOpenMusic={handleMusicClick} />
-
-      {/* Shinzi Music Hub Modal (App & Desktop) */}
-      {showShinziMusic && (
-        <ShinziMusicModal onClose={() => setShowShinziMusic(false)} />
-      )}
-
-      {/* App Required Dialog (Web) */}
-      {showAppRequired && (
-        <AppRequiredModal onClose={() => setShowAppRequired(false)} />
       )}
     </>
   );

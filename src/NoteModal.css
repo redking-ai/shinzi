@@ -185,7 +185,8 @@
   width: 100%;
   background: transparent;
   border: none;
-  outline: none;
+  outline: none !important;
+  box-shadow: none !important;
   color: #ffffff;
   font-size: 15px;
   text-align: center;
@@ -193,6 +194,13 @@
   font-family: inherit;
   box-sizing: border-box;
   min-height: 44px;
+}
+
+.sh-note-textarea:focus,
+.sh-note-textarea:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+  border: none !important;
 }
 
 .sh-note-textarea::placeholder {
@@ -562,7 +570,7 @@
 .sh-scrubber-timeline-progress {
   position: absolute;
   height: 100%;
-  background: #ff4081;
+  background: #ffffff;
 }
 
 .sh-scrubber-timeline-dot {
@@ -571,7 +579,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #ff4081;
+  background: #ffffff;
   transform: translate(-50%, -50%);
 }
 
@@ -631,9 +639,9 @@
 }
 
 .sh-scrubber-window-indicator {
-  width: 6px;
+  width: 5px;
   height: 100%;
-  background: #ffcc00;
+  background: #111111;
   flex-shrink: 0;
 }
 
@@ -648,12 +656,12 @@
 
 .sh-scrubber-window-bar {
   width: 2.5px;
-  background: #555555;
+  background: #333333;
   border-radius: 1px;
 }
 
 .sh-scrubber-window-bar.center-accent {
-  background: #ff4081;
+  background: #000000;
 }
 
 .sh-scrubber-play-toggle {

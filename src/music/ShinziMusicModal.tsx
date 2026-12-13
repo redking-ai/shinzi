@@ -3,6 +3,7 @@ import {
   X,
   Search,
   Home,
+  Library,
   Heart,
   Play,
   Pause,
@@ -11,46 +12,110 @@ import {
   Shuffle,
   Repeat,
   ChevronDown,
+  ChevronLeft,
   Music,
-  Flame,
-  Radio,
+  Plus,
+  Check,
+  Clock,
+  MoreVertical,
+  Pencil,
+  Trash2,
+  ListPlus,
   Headphones,
+  Tv,
+  ArrowUpLeft,
+  ListMusic,
 } from 'lucide-react';
 import {
   shinziMusicService,
   MusicTrack,
   MusicPlayerState,
+  UserMusicPlaylist,
+  SavedExternalPlaylist,
 } from './shinziMusicService';
-import { searchMusic } from '../noteMusicService';
+import {
+  searchMusic,
+  searchMusicPlaylists,
+  fetchMusicPlaylist,
+  fetchArtistProfile,
+  fetchMusicFeed,
+  getMusicSearchHistory,
+  saveMusicSearchQuery,
+  removeMusicSearchQuery,
+  MusicPlaylistResult,
+  MusicArtistProfile,
+} from '../noteMusicService';
+import { fetchLyrics, LyricsResult } from './lyricsService';
 import './ShinziMusicModal.css';
 
 interface ShinziMusicModalProps {
   onClose: () => void;
 }
 
-type TabKey = 'home' | 'search' | 'favorites';
+type TabKey = 'home' | 'search' | 'library';
+type SearchSubTab = 'songs' | 'playlists';
+
+type ViewState =
+  | { type: 'tabs' }
+  | { type: 'playlist'; source: 'favorites' | 'user' | 'external'; id?: string; external?: MusicPlaylistResult }
+  | { type: 'artist'; name: string; artistId?: string }
+  | { type: 'history' };
 
 export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('home');
+  const [view, setView] = useState<ViewState>({ type: 'tabs' });
   const [playerState, setPlayerState] = useState<MusicPlayerState>(shinziMusicService.getState());
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<MusicTrack[]>([]);
+  const [searchSubTab, setSearchSubTab] = useState<SearchSubTab>('songs');
+  const [searchSongs, setSearchSongs] = useState<MusicTrack[]>([]);
+  const [searchPlaylists, setSearchPlaylists] = useState<MusicPlaylistResult[]>([]);
+  const [searchHistory, setSearchHistory] = useState<string[]>(() => getMusicSearchHistory());
   const [searching, setSearching] = useState(false);
 
-  // Home Shelves state
-  const [trendingTracks, setTrendingTracks] = useState<MusicTrack[]>([]);
-  const [phonkTracks, setPhonkTracks] = useState<MusicTrack[]>([]);
-  const [lofiTracks, setLofiTracks] = useState<MusicTrack[]>([]);
-  const [animeTracks, setAnimeTracks] = useState<MusicTrack[]>([]);
-  const [loadingShelves, setLoadingShelves] = useState(false);
+  // Home Feed state (Top 4 playlists + Followed artists feed)
+  const [topPlaylists, setTopPlaylists] = useState<MusicPlaylistResult[]>([]);
+  const [followedFeedTracks, setFollowedFeedTracks] = useState<MusicTrack[]>([]);
+  const [loadingFeed, setLoadingFeed] = useState(false);
 
-  // Inner player expanded state
+  // Sub-page data
+  const [loadedPlaylist, setLoadedPlaylist] = useState<MusicPlaylistResult | null>(null);
+  const [loadingPlaylist, setLoadingPlaylist] = useState(false);
+  const [loadedArtist, setLoadedArtist] = useState<MusicArtistProfile | null>(null);
+  const [loadingArtist, setLoadingArtist] = useState(false);
+
+  // Inner player, Save-to-Playlist sheet, Lyrics sheet, Queue drawer
   const [isInnerExpanded, setIsInnerExpanded] = useState(playerState.isExpanded);
+  const [showSaveSheet, setShowSaveSheet] = useState(false);
+  const [showLyricsSheet, setShowLyricsSheet] = useState(false);
+  const [showQueueDrawer, setShowQueueDrawer] = useState(false);
+
+  // Create / Edit Playlist center modal
+  const [playlistModal, setPlaylistModal] = useState<{
+    mode: 'create' | 'edit';
+    playlistId?: string;
+    initialName?: string;
+    pendingTrack?: MusicTrack | null;
+  } | null>(null);
+  const [playlistNameInput, setPlaylistNameInput] = useState('');
+  const [showPlaylistMenuId, setShowPlaylistMenuId] = useState<string | null>(null);
+
+  // Lyrics state
+  const [lyricsData, setLyricsData] = useState<LyricsResult | null>(null);
+  const [loadingLyrics, setLoadingLyrics] = useState(false);
+  const lyricsScrollRef = useRef<HTMLDivElement>(null);
+  const userScrolledLyrics = useRef(false);
+  const userScrollResetTimer = useRef<any>(null);
+
+  // Swipe-to-queue tracking
+  const swipeStartX = useRef<number>(0);
+  const [swipingId, setSwipingId] = useState<string | null>(null);
+  const [swipeOffset, setSwipeOffset] = useState<number>(0);
+  const [queueToast, setQueueToast] = useState<string | null>(null);
+
   const progressBarRef = useRef<HTMLDivElement>(null);
 
-  // Subscribe to service state
   useEffect(() => {
     const unsub = shinziMusicService.subscribe((state) => {
       setPlayerState(state);
@@ -59,62 +124,61 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
     return () => unsub();
   }, []);
 
-  // Load home shelves on mount
+  // Load Home Top 4 Playlists & Followed Artists feed
   useEffect(() => {
     let cancelled = false;
-
-    async function loadShelves() {
-      setLoadingShelves(true);
+    async function loadHome() {
+      setLoadingFeed(true);
       try {
-        const [trending, phonk, lofi, anime] = await Promise.allSettled([
-          searchMusic('Popular trending hits 2024'),
-          searchMusic('Phonk mix drift'),
-          searchMusic('Lofi hip hop beats to relax/study to'),
-          searchMusic('Anime opening top hits'),
-        ]);
-
-        if (cancelled) return;
-
-        if (trending.status === 'fulfilled') {
-          setTrendingTracks(trending.value);
+        const feedPls = await fetchMusicFeed();
+        if (!cancelled && feedPls.length > 0) {
+          setTopPlaylists(feedPls.slice(0, 4));
         }
-        if (phonk.status === 'fulfilled') {
-          setPhonkTracks(phonk.value);
+        const followed = shinziMusicService.getFollowedArtists();
+        if (followed.length > 0) {
+          const trackBatches = await Promise.allSettled(
+            followed.slice(0, 4).map((a) => searchMusic(a.name))
+          );
+          if (!cancelled) {
+            const combined: MusicTrack[] = [];
+            trackBatches.forEach((b) => {
+              if (b.status === 'fulfilled') combined.push(...b.value.slice(0, 5));
+            });
+            setFollowedFeedTracks(combined);
+          }
         }
-        if (lofi.status === 'fulfilled') {
-          setLofiTracks(lofi.value);
-        }
-        if (anime.status === 'fulfilled') {
-          setAnimeTracks(anime.value);
-        }
-      } catch (err) {
-        console.warn('Failed to load music shelves:', err);
-      } finally {
-        if (!cancelled) setLoadingShelves(false);
+      } catch {}
+      finally {
+        if (!cancelled) setLoadingFeed(false);
       }
     }
-
-    void loadShelves();
+    void loadHome();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [playerState.queue.length]);
 
-  // Search debouncing
+  // Search debounce
   useEffect(() => {
-    if (!searchQuery.trim()) {
-      setSearchResults([]);
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchSongs([]);
+      setSearchPlaylists([]);
       setSearching(false);
       return;
     }
 
     setSearching(true);
     const timer = setTimeout(async () => {
+      saveMusicSearchQuery(q);
+      setSearchHistory(getMusicSearchHistory());
       try {
-        const res = await searchMusic(searchQuery.trim());
-        setSearchResults(res);
-      } catch (err) {
-        console.warn('Search failed:', err);
+        const [songsRes, plsRes] = await Promise.allSettled([
+          searchMusic(q),
+          searchMusicPlaylists(q),
+        ]);
+        if (songsRes.status === 'fulfilled') setSearchSongs(songsRes.value);
+        if (plsRes.status === 'fulfilled') setSearchPlaylists(plsRes.value);
       } finally {
         setSearching(false);
       }
@@ -123,79 +187,503 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  // Load Lyrics when Lyrics sheet opens or track changes
+  useEffect(() => {
+    if (!showLyricsSheet || !playerState.currentTrack) return;
+    let cancelled = false;
+    setLoadingLyrics(true);
+    fetchLyrics(playerState.currentTrack.title, playerState.currentTrack.artist)
+      .then((res) => {
+        if (!cancelled) setLyricsData(res);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLyrics(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showLyricsSheet, playerState.currentTrack?.id]);
+
+  // Auto-scroll synced lyrics when user isn't manually scrolling
+  useEffect(() => {
+    if (!showLyricsSheet || !lyricsData?.synced?.length || userScrolledLyrics.current) return;
+    const activeIdx = getActiveLyricIndex(lyricsData.synced, playerState.currentTime);
+    if (activeIdx < 0 || !lyricsScrollRef.current) return;
+    const activeEl = lyricsScrollRef.current.querySelector(`[data-lyric-idx="${activeIdx}"]`) as HTMLElement | null;
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [playerState.currentTime, showLyricsSheet, lyricsData]);
+
+  const getActiveLyricIndex = (lines: Array<{ timeSec: number; text: string }>, cur: number) => {
+    let idx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (cur >= lines[i].timeSec - 0.25) idx = i;
+      else break;
+    }
+    return idx;
+  };
+
+  const triggerQueueToast = (msg: string) => {
+    setQueueToast(msg);
+    setTimeout(() => setQueueToast(null), 1800);
+  };
+
   const handlePlayTrack = (track: MusicTrack, queue?: MusicTrack[]) => {
     shinziMusicService.playTrack(track, queue);
   };
 
-  const handleTogglePlay = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    shinziMusicService.togglePlay();
+  const openExternalPlaylist = async (pl: MusicPlaylistResult) => {
+    setView({ type: 'playlist', source: 'external', id: pl.id, external: pl });
+    setLoadedPlaylist(pl);
+    if (!pl.tracks || pl.tracks.length === 0) {
+      setLoadingPlaylist(true);
+      const full = await fetchMusicPlaylist(pl.id);
+      if (full) setLoadedPlaylist(full);
+      setLoadingPlaylist(false);
+    }
   };
 
-  const handleNext = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    shinziMusicService.playNext();
-  };
-
-  const handlePrev = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    shinziMusicService.playPrevious();
-  };
-
-  const handleToggleFavorite = (track: MusicTrack, e: React.MouseEvent) => {
-    e.stopPropagation();
-    shinziMusicService.toggleFavorite(track);
-  };
-
-  const handleToggleShuffle = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    shinziMusicService.toggleShuffle();
-  };
-
-  const handleToggleRepeat = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    shinziMusicService.toggleRepeat();
-  };
-
-  const openInnerPlayer = () => {
-    shinziMusicService.setExpanded(true);
-    setIsInnerExpanded(true);
-  };
-
-  const closeInnerPlayer = () => {
+  const openArtistPage = async (name: string, artistId?: string) => {
+    if (!name) return;
     shinziMusicService.setExpanded(false);
-    setIsInnerExpanded(false);
+    setView({ type: 'artist', name, artistId });
+    setLoadingArtist(true);
+    setLoadedArtist(null);
+    const data = await fetchArtistProfile(name, artistId);
+    setLoadedArtist(data);
+    setLoadingArtist(false);
   };
 
-  // Timeline Scrubber helpers
+  // Swipe-Right to Add to Queue (SoundCloud style)
+  const onRowTouchStart = (id: string, e: React.TouchEvent) => {
+    swipeStartX.current = e.touches[0].clientX;
+    setSwipingId(id);
+    setSwipeOffset(0);
+  };
+
+  const onRowTouchMove = (id: string, e: React.TouchEvent) => {
+    if (swipingId !== id) return;
+    const dx = e.touches[0].clientX - swipeStartX.current;
+    if (dx > 0) {
+      setSwipeOffset(Math.min(dx, 90));
+    }
+  };
+
+  const onRowTouchEnd = (track: MusicTrack) => {
+    if (swipeOffset > 55) {
+      shinziMusicService.addToQueue(track);
+      triggerQueueToast(`Queued "${track.title}"`);
+    }
+    setSwipingId(null);
+    setSwipeOffset(0);
+  };
+
+  const handleCreateOrSavePlaylist = () => {
+    if (!playlistModal) return;
+    const clean = playlistNameInput.trim();
+    if (!clean) return;
+    if (playlistModal.mode === 'create') {
+      shinziMusicService.createPlaylist(clean, playlistModal.pendingTrack);
+      if (playlistModal.pendingTrack) {
+        triggerQueueToast(`Added to "${clean}"`);
+      }
+    } else if (playlistModal.playlistId) {
+      shinziMusicService.renamePlaylist(playlistModal.playlistId, clean);
+    }
+    setPlaylistModal(null);
+    setPlaylistNameInput('');
+  };
+
   const formatTime = (secs: number) => {
-    const s = Math.max(0, Math.floor(secs));
+    if (!secs || secs < 0) return '0:00';
+    const s = Math.floor(secs);
     const mins = Math.floor(s / 60);
-    const remaining = s % 60;
-    return `${mins}:${remaining < 10 ? '0' : ''}${remaining}`;
+    const rem = s % 60;
+    return `${mins}:${rem < 10 ? '0' : ''}${rem}`;
   };
 
-  const currentDuration = playerState.duration || playerState.currentTrack?.durationSeconds || 180;
-  const currentElapsed = playerState.currentTime;
+  const currentDuration = playerState.duration || 0;
   const progressRatio = currentDuration > 0
-    ? Math.min(1, Math.max(0, currentElapsed / currentDuration))
+    ? Math.min(1, Math.max(0, playerState.currentTime / currentDuration))
     : 0;
 
   const handleProgressBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!progressBarRef.current || !currentDuration) return;
     const rect = progressBarRef.current.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const ratio = Math.min(1, Math.max(0, clickX / rect.width));
-    const targetSeconds = ratio * currentDuration;
-    shinziMusicService.seekTo(targetSeconds);
-  };
-
-  const handleQuickCardClick = async (query: string) => {
-    setActiveTab('search');
-    setSearchQuery(query);
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    shinziMusicService.seekTo(ratio * currentDuration);
   };
 
   const favorites = shinziMusicService.getFavorites();
+  const userPlaylists = shinziMusicService.getUserPlaylists();
+  const savedExternalPlaylists = shinziMusicService.getSavedExternalPlaylists();
+  const playHistory = shinziMusicService.getPlayHistory();
+  const upNextList = shinziMusicService.getCombinedUpNext();
+
+  const renderPlaylistCollage = (tracks: MusicTrack[]) => {
+    if (!tracks || tracks.length === 0) {
+      return (
+        <div className="sh-pl-empty-cover">
+          <Music size={22} color="#ffffff" />
+        </div>
+      );
+    }
+    if (tracks.length < 4) {
+      return <img src={tracks[0].thumbnail} alt="" className="sh-pl-single-cover" />;
+    }
+    return (
+      <div className="sh-pl-collage-4">
+        {tracks.slice(0, 4).map((t, i) => (
+          <img key={`${t.id}_${i}`} src={t.thumbnail} alt="" />
+        ))}
+      </div>
+    );
+  };
+
+  const renderTrackRow = (track: MusicTrack, queueList: MusicTrack[], indexNum?: number) => {
+    const isPlayingThis = playerState.isPlaying && playerState.currentTrack?.id === track.id;
+    const isFav = shinziMusicService.isFavorite(track.id);
+    const isSwipingThis = swipingId === track.id;
+
+    return (
+      <div
+        key={`${track.id}_${indexNum ?? ''}`}
+        className={`sh-music-track-row ${isPlayingThis ? 'playing' : ''}`}
+        style={isSwipingThis && swipeOffset > 0 ? { transform: `translateX(${swipeOffset}px)` } : undefined}
+        onTouchStart={(e) => onRowTouchStart(track.id, e)}
+        onTouchMove={(e) => onRowTouchMove(track.id, e)}
+        onTouchEnd={() => onRowTouchEnd(track)}
+        onClick={() => handlePlayTrack(track, queueList)}
+      >
+        {typeof indexNum === 'number' && (
+          <span className="sh-track-rank-num">{indexNum}</span>
+        )}
+        <div className="sh-track-thumb-box">
+          <img src={track.thumbnail} alt={track.title} loading="lazy" />
+          <div className="sh-track-play-badge">
+            {isPlayingThis ? (
+              <div className="sh-music-bars">
+                <span className="sh-bar" />
+                <span className="sh-bar" />
+                <span className="sh-bar" />
+              </div>
+            ) : (
+              <Play size={14} fill="#fff" />
+            )}
+          </div>
+        </div>
+
+        <div className="sh-track-meta">
+          <span className="sh-track-title">{track.title}</span>
+          <span
+            className="sh-track-artist"
+            onClick={(e) => {
+              e.stopPropagation();
+              void openArtistPage(track.artist, track.artistId);
+            }}
+          >
+            {track.artist}
+          </span>
+        </div>
+
+        <div className="sh-track-actions">
+          <button
+            type="button"
+            className="sh-track-queue-btn"
+            title="Add to queue"
+            onClick={(e) => {
+              e.stopPropagation();
+              shinziMusicService.addToQueue(track);
+              triggerQueueToast(`Queued "${track.title}"`);
+            }}
+          >
+            <ListPlus size={16} />
+          </button>
+          <button
+            type="button"
+            className={`sh-track-heart-btn ${isFav ? 'liked' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              shinziMusicService.toggleFavorite(track);
+            }}
+          >
+            <Heart size={18} fill={isFav ? '#ffffff' : 'none'} />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  // --- Sub-views: Playlist Detail, Artist Page, History ---
+  const renderSubView = () => {
+    if (view.type === 'history') {
+      return (
+        <div className="sh-music-subpage">
+          <div className="sh-subpage-header">
+            <button type="button" className="sh-sub-back-btn" onClick={() => setView({ type: 'tabs' })}>
+              <ChevronLeft size={24} />
+            </button>
+            <h3>History</h3>
+          </div>
+          {playHistory.length === 0 ? (
+            <div className="sh-music-empty-state">
+              <Clock size={40} opacity={0.35} />
+              <p>Songs you listen to will appear here.</p>
+            </div>
+          ) : (
+            <div className="sh-music-results-list">
+              {playHistory.map((t) => renderTrackRow(t, playHistory))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (view.type === 'artist') {
+      const isFollowed = shinziMusicService.isArtistFollowed(view.name);
+      return (
+        <div className="sh-music-subpage">
+          <div className="sh-subpage-header">
+            <button type="button" className="sh-sub-back-btn" onClick={() => setView({ type: 'tabs' })}>
+              <ChevronLeft size={24} />
+            </button>
+            <h3>{view.name}</h3>
+          </div>
+
+          {loadingArtist ? (
+            <div className="sh-music-loading-state">
+              <div className="sh-music-loading-spinner" />
+              <span>Loading creator profile...</span>
+            </div>
+          ) : loadedArtist ? (
+            <div className="sh-artist-body">
+              <div className="sh-artist-hero">
+                {loadedArtist.avatar && (
+                  <img src={loadedArtist.avatar} alt={loadedArtist.name} className="sh-artist-avatar" />
+                )}
+                <h2 className="sh-artist-name">{loadedArtist.name}</h2>
+                {loadedArtist.subscribers && (
+                  <span className="sh-artist-subs">{loadedArtist.subscribers}</span>
+                )}
+                <div className="sh-artist-actions">
+                  <button
+                    type="button"
+                    className={`sh-artist-follow-btn ${isFollowed ? 'following' : ''}`}
+                    onClick={() =>
+                      shinziMusicService.toggleFollowArtist({
+                        id: loadedArtist.id || loadedArtist.name,
+                        name: loadedArtist.name,
+                        avatar: loadedArtist.avatar,
+                      })
+                    }
+                  >
+                    {isFollowed ? 'Following' : 'Follow'}
+                  </button>
+                  {loadedArtist.topSongs.length > 0 && (
+                    <button
+                      type="button"
+                      className="sh-white-play-circle"
+                      onClick={() => handlePlayTrack(loadedArtist.topSongs[0], loadedArtist.topSongs)}
+                    >
+                      <Play size={20} fill="#000000" style={{ marginLeft: 2 }} />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {loadedArtist.topSongs.length > 0 && (
+                <div className="sh-artist-section">
+                  <h4>Top songs</h4>
+                  <div className="sh-music-results-list">
+                    {loadedArtist.topSongs.slice(0, 10).map((t, idx) =>
+                      renderTrackRow(t, loadedArtist.topSongs, idx + 1)
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {loadedArtist.albums.length > 0 && (
+                <div className="sh-artist-section">
+                  <h4>Albums & Singles</h4>
+                  <div className="sh-shelf-cards-row">
+                    {loadedArtist.albums.map((alb) => (
+                      <div
+                        key={alb.id}
+                        className="sh-music-card"
+                        onClick={() =>
+                          void openExternalPlaylist({
+                            id: alb.id,
+                            title: alb.title,
+                            author: loadedArtist.name,
+                            trackCount: 0,
+                            thumbnail: alb.thumbnail,
+                          })
+                        }
+                      >
+                        <div className="sh-card-thumb-wrap">
+                          <img src={alb.thumbnail} alt={alb.title} />
+                        </div>
+                        <div className="sh-card-title">{alb.title}</div>
+                        <div className="sh-card-artist">{alb.year}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+
+    if (view.type === 'playlist') {
+      const isFav = view.source === 'favorites';
+      const userPl = view.source === 'user' ? userPlaylists.find((p) => p.id === view.id) : null;
+      const extPl = view.source === 'external' ? loadedPlaylist || view.external : null;
+
+      const title = isFav ? 'Favorite Music' : userPl ? userPl.name : extPl?.title || 'Playlist';
+      const tracks: MusicTrack[] = isFav
+        ? favorites
+        : userPl
+        ? userPl.tracks
+        : extPl?.tracks || [];
+      const creatorName = isFav ? 'Your Library' : userPl ? 'Created by you' : extPl?.author || '';
+      const isExtSaved = extPl ? shinziMusicService.isExternalPlaylistSaved(extPl.id) : false;
+
+      return (
+        <div className="sh-music-subpage">
+          <div className="sh-subpage-header">
+            <button
+              type="button"
+              className="sh-sub-back-btn"
+              onClick={() => {
+                setShowPlaylistMenuId(null);
+                setView({ type: 'tabs' });
+              }}
+            >
+              <ChevronLeft size={24} />
+            </button>
+            <div style={{ flex: 1 }} />
+            {userPl && (
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="sh-sub-back-btn"
+                  onClick={() =>
+                    setShowPlaylistMenuId((prev) => (prev === userPl.id ? null : userPl.id))
+                  }
+                >
+                  <MoreVertical size={20} />
+                </button>
+                {showPlaylistMenuId === userPl.id && (
+                  <div className="sh-pl-dropdown-menu">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPlaylistMenuId(null);
+                        setPlaylistNameInput(userPl.name);
+                        setPlaylistModal({
+                          mode: 'edit',
+                          playlistId: userPl.id,
+                          initialName: userPl.name,
+                        });
+                      }}
+                    >
+                      <Pencil size={15} />
+                      <span>Edit playlist</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() => {
+                        setShowPlaylistMenuId(null);
+                        shinziMusicService.deletePlaylist(userPl.id);
+                        setView({ type: 'tabs' });
+                      }}
+                    >
+                      <Trash2 size={15} />
+                      <span>Delete playlist</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="sh-pl-hero">
+            <div className="sh-pl-hero-cover">
+              {isFav ? (
+                <div className="sh-pl-fav-cover">
+                  <Heart size={42} fill="#ffffff" color="#ffffff" />
+                </div>
+              ) : userPl ? (
+                renderPlaylistCollage(userPl.tracks)
+              ) : extPl?.thumbnail ? (
+                <img src={extPl.thumbnail} alt={title} className="sh-pl-single-cover" />
+              ) : (
+                renderPlaylistCollage([])
+              )}
+            </div>
+
+            <h2 className="sh-pl-hero-title">{title}</h2>
+            {creatorName && <span className="sh-pl-hero-creator">{creatorName}</span>}
+            <span className="sh-pl-hero-count">{tracks.length} songs</span>
+
+            <div className="sh-pl-hero-controls">
+              {view.source === 'external' && extPl && (
+                <button
+                  type="button"
+                  className={`sh-ext-save-circle ${isExtSaved ? 'saved' : ''}`}
+                  onClick={() => shinziMusicService.toggleSaveExternalPlaylist(extPl)}
+                  title={isExtSaved ? 'Remove from library' : 'Add to library'}
+                >
+                  {isExtSaved ? <Check size={18} color="#000000" /> : <Plus size={18} color="#ffffff" />}
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={`sh-pl-shuffle-btn ${playerState.isShuffle ? 'active' : ''}`}
+                onClick={() => shinziMusicService.toggleShuffle()}
+                title="Toggle shuffle"
+              >
+                <Shuffle size={20} />
+              </button>
+
+              <button
+                type="button"
+                className="sh-white-play-circle"
+                onClick={() => {
+                  if (tracks.length > 0) {
+                    const startTrack = playerState.isShuffle
+                      ? tracks[Math.floor(Math.random() * tracks.length)]
+                      : tracks[0];
+                    handlePlayTrack(startTrack, tracks);
+                  }
+                }}
+              >
+                <Play size={22} fill="#000000" style={{ marginLeft: 2 }} />
+              </button>
+            </div>
+          </div>
+
+          {loadingPlaylist ? (
+            <div className="sh-music-loading-state">
+              <div className="sh-music-loading-spinner" />
+              <span>Loading tracks...</span>
+            </div>
+          ) : (
+            <div className="sh-music-results-list">
+              {tracks.map((t) => renderTrackRow(t, tracks))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    return null;
+  };
 
   return (
     <div className="sh-music-modal-backdrop" onClick={onClose}>
@@ -204,390 +692,318 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
         <header className="sh-music-top-bar">
           <div className="sh-music-brand">
             <span className="sh-music-logo-icon">
-              <Headphones size={20} />
+              <Headphones size={18} />
             </span>
             <span className="sh-music-title">Shinzi Music</span>
           </div>
 
-          <button
-            type="button"
-            className="sh-music-close-btn"
-            onClick={onClose}
-            aria-label="Close music"
-          >
+          <button type="button" className="sh-music-close-btn" onClick={onClose} aria-label="Close music">
             <X size={20} />
           </button>
         </header>
 
-        {/* Tab Navigation */}
-        <nav className="sh-music-tabs" aria-label="Music Sections">
-          <button
-            type="button"
-            className={`sh-music-tab-btn ${activeTab === 'home' ? 'active' : ''}`}
-            onClick={() => setActiveTab('home')}
-          >
-            <Home size={16} />
-            <span>Home</span>
-          </button>
-
-          <button
-            type="button"
-            className={`sh-music-tab-btn ${activeTab === 'search' ? 'active' : ''}`}
-            onClick={() => setActiveTab('search')}
-          >
-            <Search size={16} />
-            <span>Search</span>
-          </button>
-
-          <button
-            type="button"
-            className={`sh-music-tab-btn ${activeTab === 'favorites' ? 'active' : ''}`}
-            onClick={() => setActiveTab('favorites')}
-          >
-            <Heart size={16} />
-            <span>Favorites ({favorites.length})</span>
-          </button>
-        </nav>
-
-        {/* Main Content Area */}
+        {/* Main Scroll Body */}
         <main className="sh-music-scroll-body">
-          {/* 1. HOME TAB */}
-          {activeTab === 'home' && (
-            <div className="sh-music-home-content">
-              {/* Quick Mix Cards */}
-              <div className="sh-music-quick-grid">
-                <div
-                  className="sh-music-quick-card"
-                  onClick={() => handleQuickCardClick('Phonk mix drift')}
-                >
-                  <div className="sh-music-quick-icon phonk">
-                    <Flame size={24} color="#ff4e50" />
-                  </div>
-                  <div className="sh-music-quick-info">
-                    <h4>Phonk Vibes</h4>
-                    <p>Aggressive & Drift</p>
-                  </div>
-                </div>
-
-                <div
-                  className="sh-music-quick-card"
-                  onClick={() => handleQuickCardClick('Lofi coding beats to focus')}
-                >
-                  <div className="sh-music-quick-icon lofi">
-                    <Radio size={24} color="#6a11cb" />
-                  </div>
-                  <div className="sh-music-quick-info">
-                    <h4>Lofi Coding</h4>
-                    <p>Focus & Chill</p>
-                  </div>
-                </div>
-
-                <div
-                  className="sh-music-quick-card"
-                  onClick={() => handleQuickCardClick('Anime opening top hits')}
-                >
-                  <div className="sh-music-quick-icon anime">
-                    <Music size={24} color="#00c6ff" />
-                  </div>
-                  <div className="sh-music-quick-info">
-                    <h4>Anime Openings</h4>
-                    <p>J-Pop & Openings</p>
-                  </div>
-                </div>
-
-                <div
-                  className="sh-music-quick-card"
-                  onClick={() => handleQuickCardClick('Top trending hits')}
-                >
-                  <div className="sh-music-quick-icon trending">
-                    <Flame size={24} color="#f9d423" />
-                  </div>
-                  <div className="sh-music-quick-info">
-                    <h4>Trending Hits</h4>
-                    <p>Most Played</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Shelf: Trending Now */}
-              <section className="sh-music-shelf">
-                <div className="sh-shelf-header">
-                  <h3>Trending Now</h3>
-                  <span className="sh-shelf-tag">Hot</span>
-                </div>
-                <div className="sh-shelf-cards-row">
-                  {trendingTracks.map((t) => (
-                    <div
-                      key={t.id}
-                      className="sh-music-card"
-                      onClick={() => handlePlayTrack(t, trendingTracks)}
-                    >
-                      <div className="sh-card-thumb-wrap">
-                        <img src={t.thumbnail} alt={t.title} loading="lazy" />
-                        <div className="sh-card-play-overlay">
-                          <Play size={20} fill="#fff" />
-                        </div>
-                      </div>
-                      <div className="sh-card-title">{t.title}</div>
-                      <div className="sh-card-artist">{t.artist}</div>
+          {view.type !== 'tabs' ? (
+            renderSubView()
+          ) : (
+            <>
+              {/* 1. HOME TAB */}
+              {activeTab === 'home' && (
+                <div className="sh-music-home-content">
+                  {/* Top 4 Playlists Grid */}
+                  <section className="sh-music-shelf">
+                    <div className="sh-shelf-header">
+                      <h3>Top Playlists</h3>
                     </div>
-                  ))}
-                  {loadingShelves && trendingTracks.length === 0 && (
-                    <div className="sh-music-loading-spinner" />
+                    {loadingFeed && topPlaylists.length === 0 ? (
+                      <div className="sh-music-loading-state">
+                        <div className="sh-music-loading-spinner" />
+                        <span>Loading your feed...</span>
+                      </div>
+                    ) : (
+                      <div className="sh-music-quick-grid">
+                        {topPlaylists.map((pl) => (
+                          <div
+                            key={pl.id}
+                            className="sh-music-quick-card"
+                            onClick={() => void openExternalPlaylist(pl)}
+                          >
+                            <img src={pl.thumbnail} alt={pl.title} className="sh-quick-pl-thumb" />
+                            <div className="sh-music-quick-info">
+                              <h4>{pl.title}</h4>
+                              <p>{pl.author}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Followed Creators Feed */}
+                  {followedFeedTracks.length > 0 && (
+                    <section className="sh-music-shelf">
+                      <div className="sh-shelf-header">
+                        <h3>From Artists You Follow</h3>
+                      </div>
+                      <div className="sh-shelf-cards-row">
+                        {followedFeedTracks.map((t) => (
+                          <div
+                            key={`fol_${t.id}`}
+                            className="sh-music-card"
+                            onClick={() => handlePlayTrack(t, followedFeedTracks)}
+                          >
+                            <div className="sh-card-thumb-wrap">
+                              <img src={t.thumbnail} alt={t.title} loading="lazy" />
+                            </div>
+                            <div className="sh-card-title">{t.title}</div>
+                            <div className="sh-card-artist">{t.artist}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Recently Played Shelf */}
+                  {playHistory.length > 0 && (
+                    <section className="sh-music-shelf">
+                      <div className="sh-shelf-header">
+                        <h3>Listen Again</h3>
+                      </div>
+                      <div className="sh-shelf-cards-row">
+                        {playHistory.slice(0, 12).map((t) => (
+                          <div
+                            key={`hist_${t.id}`}
+                            className="sh-music-card"
+                            onClick={() => handlePlayTrack(t, playHistory)}
+                          >
+                            <div className="sh-card-thumb-wrap">
+                              <img src={t.thumbnail} alt={t.title} loading="lazy" />
+                            </div>
+                            <div className="sh-card-title">{t.title}</div>
+                            <div className="sh-card-artist">{t.artist}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
                   )}
                 </div>
-              </section>
+              )}
 
-              {/* Shelf: Phonk Vibes */}
-              {phonkTracks.length > 0 && (
-                <section className="sh-music-shelf">
-                  <div className="sh-shelf-header">
-                    <h3>Phonk & Drift</h3>
-                  </div>
-                  <div className="sh-shelf-cards-row">
-                    {phonkTracks.map((t) => (
-                      <div
-                        key={t.id}
-                        className="sh-music-card"
-                        onClick={() => handlePlayTrack(t, phonkTracks)}
+              {/* 2. SEARCH TAB */}
+              {activeTab === 'search' && (
+                <div className="sh-music-search-content">
+                  <div className="sh-music-search-box">
+                    <Search size={18} className="sh-music-search-icon" />
+                    <input
+                      type="text"
+                      placeholder="What do you want to listen to?"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      autoFocus
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        className="sh-music-search-clear"
+                        onClick={() => setSearchQuery('')}
                       >
-                        <div className="sh-card-thumb-wrap">
-                          <img src={t.thumbnail} alt={t.title} loading="lazy" />
-                          <div className="sh-card-play-overlay">
-                            <Play size={20} fill="#fff" />
-                          </div>
-                        </div>
-                        <div className="sh-card-title">{t.title}</div>
-                        <div className="sh-card-artist">{t.artist}</div>
+                        <X size={16} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 2 Tabs: Songs / Playlists when searching */}
+                  {searchQuery.trim() ? (
+                    <>
+                      <div className="sh-search-subtabs">
+                        <button
+                          type="button"
+                          className={`sh-search-subtab ${searchSubTab === 'songs' ? 'active' : ''}`}
+                          onClick={() => setSearchSubTab('songs')}
+                        >
+                          Songs
+                        </button>
+                        <button
+                          type="button"
+                          className={`sh-search-subtab ${searchSubTab === 'playlists' ? 'active' : ''}`}
+                          onClick={() => setSearchSubTab('playlists')}
+                        >
+                          Playlists
+                        </button>
                       </div>
-                    ))}
-                  </div>
-                </section>
-              )}
 
-              {/* Shelf: Lofi Beats */}
-              {lofiTracks.length > 0 && (
-                <section className="sh-music-shelf">
-                  <div className="sh-shelf-header">
-                    <h3>Chill & Lofi</h3>
-                  </div>
-                  <div className="sh-shelf-cards-row">
-                    {lofiTracks.map((t) => (
-                      <div
-                        key={t.id}
-                        className="sh-music-card"
-                        onClick={() => handlePlayTrack(t, lofiTracks)}
-                      >
-                        <div className="sh-card-thumb-wrap">
-                          <img src={t.thumbnail} alt={t.title} loading="lazy" />
-                          <div className="sh-card-play-overlay">
-                            <Play size={20} fill="#fff" />
-                          </div>
+                      {searching ? (
+                        <div className="sh-music-loading-state">
+                          <div className="sh-music-loading-spinner" />
+                          <span>Searching YouTube Music...</span>
                         </div>
-                        <div className="sh-card-title">{t.title}</div>
-                        <div className="sh-card-artist">{t.artist}</div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* Shelf: Anime Openings */}
-              {animeTracks.length > 0 && (
-                <section className="sh-music-shelf">
-                  <div className="sh-shelf-header">
-                    <h3>Anime Anthems</h3>
-                  </div>
-                  <div className="sh-shelf-cards-row">
-                    {animeTracks.map((t) => (
-                      <div
-                        key={t.id}
-                        className="sh-music-card"
-                        onClick={() => handlePlayTrack(t, animeTracks)}
-                      >
-                        <div className="sh-card-thumb-wrap">
-                          <img src={t.thumbnail} alt={t.title} loading="lazy" />
-                          <div className="sh-card-play-overlay">
-                            <Play size={20} fill="#fff" />
-                          </div>
+                      ) : searchSubTab === 'songs' ? (
+                        <div className="sh-music-results-list">
+                          {searchSongs.map((t) => renderTrackRow(t, searchSongs))}
                         </div>
-                        <div className="sh-card-title">{t.title}</div>
-                        <div className="sh-card-artist">{t.artist}</div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-            </div>
-          )}
-
-          {/* 2. SEARCH TAB */}
-          {activeTab === 'search' && (
-            <div className="sh-music-search-content">
-              <div className="sh-music-search-box">
-                <Search size={18} className="sh-music-search-icon" />
-                <input
-                  type="text"
-                  placeholder="What do you want to listen to?"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  autoFocus
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    className="sh-music-search-clear"
-                    onClick={() => setSearchQuery('')}
-                  >
-                    <X size={16} />
-                  </button>
-                )}
-              </div>
-
-              {searching && (
-                <div className="sh-music-loading-state">
-                  <div className="sh-music-loading-spinner" />
-                  <span>Searching music...</span>
-                </div>
-              )}
-
-              {!searching && searchResults.length > 0 && (
-                <div className="sh-music-results-list">
-                  {searchResults.map((t) => {
-                    const isTrackPlaying =
-                      playerState.isPlaying && playerState.currentTrack?.id === t.id;
-                    const isFav = shinziMusicService.isFavorite(t.id);
-
-                    return (
-                      <div
-                        key={t.id}
-                        className={`sh-music-track-row ${isTrackPlaying ? 'playing' : ''}`}
-                        onClick={() => handlePlayTrack(t, searchResults)}
-                      >
-                        <div className="sh-track-thumb-box">
-                          <img src={t.thumbnail} alt={t.title} />
-                          <div className="sh-track-play-badge">
-                            {isTrackPlaying ? (
-                              <div className="sh-music-bars">
-                                <span className="sh-bar" />
-                                <span className="sh-bar" />
-                                <span className="sh-bar" />
+                      ) : (
+                        <div className="sh-music-results-list">
+                          {searchPlaylists.map((pl) => (
+                            <div
+                              key={pl.id}
+                              className="sh-music-track-row"
+                              onClick={() => void openExternalPlaylist(pl)}
+                            >
+                              <div className="sh-track-thumb-box">
+                                <img src={pl.thumbnail} alt={pl.title} />
                               </div>
-                            ) : (
-                              <Play size={14} fill="#fff" />
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="sh-track-meta">
-                          <span className="sh-track-title">{t.title}</span>
-                          <span className="sh-track-artist">{t.artist}</span>
-                        </div>
-
-                        <div className="sh-track-actions">
-                          <button
-                            type="button"
-                            className={`sh-track-heart-btn ${isFav ? 'liked' : ''}`}
-                            onClick={(e) => handleToggleFavorite(t, e)}
-                            title={isFav ? 'Remove favorite' : 'Add to favorites'}
-                          >
-                            <Heart size={18} fill={isFav ? '#ff4e50' : 'none'} />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {!searching && !searchQuery.trim() && (
-                <div className="sh-music-empty-state">
-                  <Search size={40} opacity={0.3} />
-                  <p>Type an artist, song name, or genre to search millions of tracks.</p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 3. FAVORITES TAB */}
-          {activeTab === 'favorites' && (
-            <div className="sh-music-favorites-content">
-              {favorites.length === 0 ? (
-                <div className="sh-music-empty-state">
-                  <Heart size={44} opacity={0.3} />
-                  <h4>No favorites yet</h4>
-                  <p>Tap the heart icon on any song to save it here for fast access!</p>
-                </div>
-              ) : (
-                <div className="sh-music-results-list">
-                  {favorites.map((t) => {
-                    const isTrackPlaying =
-                      playerState.isPlaying && playerState.currentTrack?.id === t.id;
-
-                    return (
-                      <div
-                        key={t.id}
-                        className={`sh-music-track-row ${isTrackPlaying ? 'playing' : ''}`}
-                        onClick={() => handlePlayTrack(t, favorites)}
-                      >
-                        <div className="sh-track-thumb-box">
-                          <img src={t.thumbnail} alt={t.title} />
-                          <div className="sh-track-play-badge">
-                            {isTrackPlaying ? (
-                              <div className="sh-music-bars">
-                                <span className="sh-bar" />
-                                <span className="sh-bar" />
-                                <span className="sh-bar" />
+                              <div className="sh-track-meta">
+                                <span className="sh-track-title">{pl.title}</span>
+                                <span className="sh-track-artist">
+                                  {pl.author}
+                                  {pl.trackCount ? ` • ${pl.trackCount} songs` : ''}
+                                </span>
                               </div>
-                            ) : (
-                              <Play size={14} fill="#fff" />
-                            )}
-                          </div>
+                            </div>
+                          ))}
                         </div>
-
-                        <div className="sh-track-meta">
-                          <span className="sh-track-title">{t.title}</span>
-                          <span className="sh-track-artist">{t.artist}</span>
+                      )}
+                    </>
+                  ) : (
+                    /* Recent Music Search History (IMG-20261211-WA0019) */
+                    <div className="sh-music-history-list">
+                      {searchHistory.length === 0 ? (
+                        <div className="sh-music-empty-state">
+                          <Search size={40} opacity={0.3} />
+                          <p>Search songs, artists, or playlists on Shinzi Music.</p>
                         </div>
-
-                        <div className="sh-track-actions">
-                          <button
-                            type="button"
-                            className="sh-track-heart-btn liked"
-                            onClick={(e) => handleToggleFavorite(t, e)}
-                            title="Remove from favorites"
+                      ) : (
+                        searchHistory.map((q) => (
+                          <div
+                            key={q}
+                            className="sh-search-history-row"
+                            onClick={() => setSearchQuery(q)}
                           >
-                            <Heart size={18} fill="#ff4e50" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                            <Clock size={18} className="sh-hist-clock" />
+                            <span className="sh-hist-text">{q}</span>
+                            <button
+                              type="button"
+                              className="sh-hist-remove"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeMusicSearchQuery(q);
+                                setSearchHistory(getMusicSearchHistory());
+                              }}
+                              title="Remove"
+                            >
+                              <ArrowUpLeft size={18} />
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
+
+              {/* 3. LIBRARY TAB (IMG-20261211-WA0023) */}
+              {activeTab === 'library' && (
+                <div className="sh-music-library-content">
+                  <div className="sh-library-top-row">
+                    <h2>Your Library</h2>
+                    <div className="sh-library-top-actions">
+                      <button
+                        type="button"
+                        className="sh-lib-icon-btn"
+                        onClick={() => setView({ type: 'history' })}
+                        title="Play History"
+                      >
+                        <Clock size={20} />
+                      </button>
+                      <button
+                        type="button"
+                        className="sh-lib-icon-btn"
+                        onClick={() => {
+                          setPlaylistNameInput('');
+                          setPlaylistModal({ mode: 'create' });
+                        }}
+                        title="Create playlist"
+                      >
+                        <Plus size={22} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="sh-library-list">
+                    {/* Default Favorite Music category (always present) */}
+                    <div
+                      className="sh-library-row"
+                      onClick={() => setView({ type: 'playlist', source: 'favorites' })}
+                    >
+                      <div className="sh-lib-cover fav">
+                        <Heart size={22} fill="#ffffff" color="#ffffff" />
+                      </div>
+                      <div className="sh-lib-info">
+                        <span className="sh-lib-title">Favorite Music</span>
+                        <span className="sh-lib-sub">Auto playlist • {favorites.length} songs</span>
+                      </div>
+                    </div>
+
+                    {/* User-created playlists */}
+                    {userPlaylists.map((pl) => (
+                      <div
+                        key={pl.id}
+                        className="sh-library-row"
+                        onClick={() => setView({ type: 'playlist', source: 'user', id: pl.id })}
+                      >
+                        <div className="sh-lib-cover">
+                          {renderPlaylistCollage(pl.tracks)}
+                        </div>
+                        <div className="sh-lib-info">
+                          <span className="sh-lib-title">{pl.name}</span>
+                          <span className="sh-lib-sub">Playlist • {pl.tracks.length} songs</span>
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Saved External Playlists */}
+                    {savedExternalPlaylists.map((pl) => (
+                      <div
+                        key={pl.id}
+                        className="sh-library-row"
+                        onClick={() => void openExternalPlaylist(pl)}
+                      >
+                        <div className="sh-lib-cover">
+                          <img src={pl.thumbnail} alt={pl.title} className="sh-pl-single-cover" />
+                        </div>
+                        <div className="sh-lib-info">
+                          <span className="sh-lib-title">{pl.title}</span>
+                          <span className="sh-lib-sub">
+                            {pl.author} • {pl.trackCount || pl.tracks?.length || 0} songs
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </main>
 
-        {/* Persistent Bottom Player Console Bar */}
+        {/* Queue Toast */}
+        {queueToast && <div className="sh-music-toast">{queueToast}</div>}
+
+        {/* Mini Player Bar (Pure Black & White, Heart + Play/Pause ONLY, NO Next button) */}
         {playerState.currentTrack && (
-          <div className="sh-music-bottom-bar" onClick={openInnerPlayer}>
-            {/* Top Micro Progress line */}
+          <div
+            className="sh-music-bottom-bar"
+            onClick={() => shinziMusicService.setExpanded(true)}
+          >
             <div className="sh-music-mini-progress">
-              <div
-                className="sh-music-mini-fill"
-                style={{ width: `${progressRatio * 100}%` }}
-              />
+              <div className="sh-music-mini-fill" style={{ width: `${progressRatio * 100}%` }} />
             </div>
 
             <div className="sh-mini-left">
               <div className="sh-mini-artwork">
-                <img
-                  src={playerState.currentTrack.thumbnail}
-                  alt={playerState.currentTrack.title}
-                />
+                <img src={playerState.currentTrack.thumbnail} alt={playerState.currentTrack.title} />
               </div>
-
               <div className="sh-mini-info">
                 <span className="sh-mini-title">{playerState.currentTrack.title}</span>
                 <span className="sh-mini-artist">{playerState.currentTrack.artist}</span>
@@ -600,14 +1016,16 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                 className={`sh-mini-btn heart ${
                   shinziMusicService.isFavorite(playerState.currentTrack.id) ? 'liked' : ''
                 }`}
-                onClick={(e) => handleToggleFavorite(playerState.currentTrack!, e)}
-                title="Like"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  shinziMusicService.toggleFavorite(playerState.currentTrack!);
+                }}
               >
                 <Heart
-                  size={18}
+                  size={19}
                   fill={
                     shinziMusicService.isFavorite(playerState.currentTrack.id)
-                      ? '#ff4e50'
+                      ? '#ffffff'
                       : 'none'
                   }
                 />
@@ -616,78 +1034,174 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
               <button
                 type="button"
                 className="sh-mini-btn play"
-                onClick={handleTogglePlay}
-                title={playerState.isPlaying ? 'Pause' : 'Play'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  shinziMusicService.togglePlay();
+                }}
               >
                 {playerState.isPlaying ? (
-                  <Pause size={18} fill="#fff" />
+                  <Pause size={18} fill="#000000" color="#000000" />
                 ) : (
-                  <Play size={18} fill="#fff" />
+                  <Play size={18} fill="#000000" color="#000000" style={{ marginLeft: 2 }} />
                 )}
-              </button>
-
-              <button
-                type="button"
-                className="sh-mini-btn"
-                onClick={handleNext}
-                title="Next"
-              >
-                <SkipForward size={18} />
               </button>
             </div>
           </div>
         )}
 
-        {/* Inner Fullscreen Player Screen (Copied from Shinzi-Music layout) */}
+        {/* Bottom Navigation Bar (Home, Search, Library ONLY - copied from Shinzi-Music) */}
+        <nav className="sh-music-bottom-nav" aria-label="Music Navigation">
+          <button
+            type="button"
+            className={`sh-music-bnav-btn ${activeTab === 'home' && view.type === 'tabs' ? 'active' : ''}`}
+            onClick={() => {
+              setView({ type: 'tabs' });
+              setActiveTab('home');
+            }}
+          >
+            <Home size={20} />
+            <span>Home</span>
+          </button>
+
+          <button
+            type="button"
+            className={`sh-music-bnav-btn ${activeTab === 'search' && view.type === 'tabs' ? 'active' : ''}`}
+            onClick={() => {
+              setView({ type: 'tabs' });
+              setActiveTab('search');
+            }}
+          >
+            <Search size={20} />
+            <span>Search</span>
+          </button>
+
+          <button
+            type="button"
+            className={`sh-music-bnav-btn ${activeTab === 'library' && view.type === 'tabs' ? 'active' : ''}`}
+            onClick={() => {
+              setView({ type: 'tabs' });
+              setActiveTab('library');
+            }}
+          >
+            <Library size={20} />
+            <span>Library</span>
+          </button>
+        </nav>
+
+        {/* FULLSCREEN INNER PLAYER */}
         <div className={`sh-inner-player-screen ${isInnerExpanded ? 'active' : ''}`}>
           <div className="sh-inner-header">
             <button
               type="button"
               className="sh-inner-collapse-btn"
-              onClick={closeInnerPlayer}
+              onClick={() => shinziMusicService.setExpanded(false)}
               aria-label="Collapse player"
             >
               <ChevronDown size={28} />
             </button>
 
-            <span className="sh-inner-header-title">PLAYING FROM SHINZI MUSIC</span>
+            {/* Song / Video Toggle Pill (IMG-20261211-WA0022) */}
+            <div className="sh-inner-mode-toggle">
+              <button
+                type="button"
+                className={!playerState.isVideoMode ? 'active' : ''}
+                onClick={() => shinziMusicService.setVideoMode(false)}
+              >
+                <Headphones size={15} />
+              </button>
+              <button
+                type="button"
+                className={playerState.isVideoMode ? 'active' : ''}
+                onClick={() => shinziMusicService.setVideoMode(true)}
+              >
+                <Tv size={15} />
+              </button>
+            </div>
 
             <div style={{ width: 28 }} />
           </div>
 
           {playerState.currentTrack && (
             <div className="sh-inner-content">
-              {/* Large Artwork */}
+              {/* Artwork or Live Video Player */}
               <div className="sh-inner-artwork-container">
-                <img
-                  src={playerState.currentTrack.thumbnail}
-                  alt={playerState.currentTrack.title}
-                />
+                {playerState.isVideoMode ? (
+                  <iframe
+                    className="sh-inner-video-iframe"
+                    src={`https://www.youtube.com/embed/${playerState.currentTrack.id}?autoplay=1&start=${Math.floor(
+                      playerState.currentTime
+                    )}&playsinline=1&rel=0`}
+                    title={playerState.currentTrack.title}
+                    allow="autoplay; encrypted-media"
+                    allowFullScreen
+                  />
+                ) : (
+                  <img
+                    src={playerState.currentTrack.thumbnail}
+                    alt={playerState.currentTrack.title}
+                  />
+                )}
               </div>
 
-              {/* Title & Heart Row */}
+              {/* Sliding Marquee Title + Heart + Save to Playlist Icon */}
               <div className="sh-inner-meta-row">
                 <div className="sh-inner-text">
-                  <h2 className="sh-inner-title">{playerState.currentTrack.title}</h2>
-                  <p className="sh-inner-artist">{playerState.currentTrack.artist}</p>
+                  <div className="sh-inner-title-marquee">
+                    <span className="sh-inner-title-track">
+                      {playerState.currentTrack.title}
+                    </span>
+                  </div>
+                  <p
+                    className="sh-inner-artist"
+                    onClick={() =>
+                      void openArtistPage(
+                        playerState.currentTrack!.artist,
+                        playerState.currentTrack!.artistId
+                      )
+                    }
+                  >
+                    {playerState.currentTrack.artist}
+                  </p>
                 </div>
 
+                <div className="sh-inner-right-icons">
+                  <button
+                    type="button"
+                    className={`sh-inner-heart-btn ${
+                      shinziMusicService.isFavorite(playerState.currentTrack.id) ? 'liked' : ''
+                    }`}
+                    onClick={() => shinziMusicService.toggleFavorite(playerState.currentTrack!)}
+                  >
+                    <Heart
+                      size={24}
+                      fill={
+                        shinziMusicService.isFavorite(playerState.currentTrack.id)
+                          ? '#ffffff'
+                          : 'none'
+                      }
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="sh-inner-heart-btn"
+                    onClick={() => setShowSaveSheet(true)}
+                    title="Add to playlist"
+                  >
+                    <ListPlus size={24} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Lyrics Pill (No Share button!) */}
+              <div className="sh-inner-pills-row">
                 <button
                   type="button"
-                  className={`sh-inner-heart-btn ${
-                    shinziMusicService.isFavorite(playerState.currentTrack.id) ? 'liked' : ''
-                  }`}
-                  onClick={(e) => handleToggleFavorite(playerState.currentTrack!, e)}
-                  title="Favorite"
+                  className="sh-inner-lyrics-pill"
+                  onClick={() => setShowLyricsSheet(true)}
                 >
-                  <Heart
-                    size={26}
-                    fill={
-                      shinziMusicService.isFavorite(playerState.currentTrack.id)
-                        ? '#ff4e50'
-                        : 'none'
-                    }
-                  />
+                  <Music size={14} />
+                  <span>Lyrics</span>
                 </button>
               </div>
 
@@ -707,8 +1221,8 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                 </div>
 
                 <div className="sh-inner-time-labels">
-                  <span>{formatTime(currentElapsed)}</span>
-                  <span>{formatTime(currentDuration)}</span>
+                  <span>{formatTime(playerState.currentTime)}</span>
+                  <span>{currentDuration > 0 ? formatTime(currentDuration) : '--:--'}</span>
                 </div>
               </div>
 
@@ -717,8 +1231,7 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                 <button
                   type="button"
                   className={`sh-inner-ctrl-btn ${playerState.isShuffle ? 'active' : ''}`}
-                  onClick={handleToggleShuffle}
-                  title="Shuffle"
+                  onClick={() => shinziMusicService.toggleShuffle()}
                 >
                   <Shuffle size={20} />
                 </button>
@@ -726,17 +1239,15 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                 <button
                   type="button"
                   className="sh-inner-ctrl-btn"
-                  onClick={handlePrev}
-                  title="Previous"
+                  onClick={() => shinziMusicService.playPrevious()}
                 >
                   <SkipBack size={28} />
                 </button>
 
                 <button
                   type="button"
-                  className="sh-inner-play-btn"
-                  onClick={handleTogglePlay}
-                  title={playerState.isPlaying ? 'Pause' : 'Play'}
+                  className={`sh-inner-play-btn ${playerState.isBuffering ? 'buffering' : ''}`}
+                  onClick={() => shinziMusicService.togglePlay()}
                 >
                   {playerState.isPlaying ? (
                     <Pause size={30} fill="#000" />
@@ -748,8 +1259,7 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                 <button
                   type="button"
                   className="sh-inner-ctrl-btn"
-                  onClick={handleNext}
-                  title="Next"
+                  onClick={() => shinziMusicService.playNext()}
                 >
                   <SkipForward size={28} />
                 </button>
@@ -757,15 +1267,268 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                 <button
                   type="button"
                   className={`sh-inner-ctrl-btn ${playerState.isRepeat ? 'active' : ''}`}
-                  onClick={handleToggleRepeat}
-                  title="Repeat"
+                  onClick={() => shinziMusicService.toggleRepeat()}
                 >
                   <Repeat size={20} />
                 </button>
               </div>
+
+              {/* Bottom Up Next Queue Trigger */}
+              <button
+                type="button"
+                className="sh-inner-upnext-trigger"
+                onClick={() => setShowQueueDrawer(true)}
+              >
+                <ListMusic size={16} />
+                <span>
+                  Up Next{upNextList.length > 0 ? ` (${upNextList.length})` : ''}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* SAVED IN SHEET (IMG-20261211-WA0010) */}
+          {showSaveSheet && playerState.currentTrack && (
+            <div className="sh-music-sheet-backdrop" onClick={() => setShowSaveSheet(false)}>
+              <div className="sh-music-sheet" onClick={(e) => e.stopPropagation()}>
+                <div className="sh-sheet-top">
+                  <h4>Saved in</h4>
+                  <button
+                    type="button"
+                    className="sh-sheet-new-pl-btn"
+                    onClick={() => {
+                      setShowSaveSheet(false);
+                      setPlaylistNameInput('');
+                      setPlaylistModal({
+                        mode: 'create',
+                        pendingTrack: playerState.currentTrack,
+                      });
+                    }}
+                  >
+                    New playlist
+                  </button>
+                </div>
+
+                <div className="sh-sheet-list">
+                  {/* Liked / Favorite Music */}
+                  <div
+                    className="sh-sheet-row"
+                    onClick={() => shinziMusicService.toggleFavorite(playerState.currentTrack!)}
+                  >
+                    <div className="sh-sheet-thumb fav">
+                      <Heart size={18} fill="#ffffff" color="#ffffff" />
+                    </div>
+                    <div className="sh-sheet-meta">
+                      <span>Favorite Music</span>
+                      <small>{favorites.length} songs</small>
+                    </div>
+                    <div
+                      className={`sh-sheet-check ${
+                        shinziMusicService.isFavorite(playerState.currentTrack.id) ? 'checked' : ''
+                      }`}
+                    >
+                      {shinziMusicService.isFavorite(playerState.currentTrack.id) ? (
+                        <Check size={16} color="#000000" />
+                      ) : (
+                        <Plus size={16} color="#ffffff" />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* User Playlists */}
+                  {userPlaylists.map((pl) => {
+                    const saved = shinziMusicService.isTrackInPlaylist(
+                      pl.id,
+                      playerState.currentTrack!.id
+                    );
+                    return (
+                      <div
+                        key={pl.id}
+                        className="sh-sheet-row"
+                        onClick={() =>
+                          shinziMusicService.toggleTrackInPlaylist(
+                            pl.id,
+                            playerState.currentTrack!
+                          )
+                        }
+                      >
+                        <div className="sh-sheet-thumb">{renderPlaylistCollage(pl.tracks)}</div>
+                        <div className="sh-sheet-meta">
+                          <span>{pl.name}</span>
+                          <small>{pl.tracks.length} songs</small>
+                        </div>
+                        <div className={`sh-sheet-check ${saved ? 'checked' : ''}`}>
+                          {saved ? (
+                            <Check size={16} color="#000000" />
+                          ) : (
+                            <Plus size={16} color="#ffffff" />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* LYRICS SHEET (IMG-20261211-WA0011) */}
+          {showLyricsSheet && playerState.currentTrack && (
+            <div className="sh-lyrics-overlay">
+              <div className="sh-lyrics-header">
+                <h3>Lyrics</h3>
+                <button
+                  type="button"
+                  className="sh-lyrics-close"
+                  onClick={() => setShowLyricsSheet(false)}
+                >
+                  <X size={22} />
+                </button>
+              </div>
+
+              <div
+                ref={lyricsScrollRef}
+                className="sh-lyrics-body"
+                onScroll={() => {
+                  userScrolledLyrics.current = true;
+                  if (userScrollResetTimer.current) clearTimeout(userScrollResetTimer.current);
+                  userScrollResetTimer.current = setTimeout(() => {
+                    userScrolledLyrics.current = false;
+                  }, 4000);
+                }}
+              >
+                {loadingLyrics ? (
+                  <div className="sh-music-loading-state">
+                    <div className="sh-music-loading-spinner" />
+                    <span>Loading lyrics...</span>
+                  </div>
+                ) : lyricsData?.instrumental || !lyricsData?.found ? (
+                  <div className="sh-lyrics-empty">
+                    <Music size={48} opacity={0.5} />
+                    <p>
+                      {lyricsData?.instrumental
+                        ? 'Instrumental track'
+                        : 'Lyrics not available for this track'}
+                    </p>
+                  </div>
+                ) : lyricsData.synced.length > 0 ? (
+                  lyricsData.synced.map((line, i) => {
+                    const activeIdx = getActiveLyricIndex(
+                      lyricsData.synced,
+                      playerState.currentTime
+                    );
+                    const isActive = i === activeIdx;
+                    const isPast = i < activeIdx;
+                    return (
+                      <p
+                        key={i}
+                        data-lyric-idx={i}
+                        className={`sh-lyric-line ${isActive ? 'active' : isPast ? 'past' : 'upcoming'}`}
+                        onClick={() => shinziMusicService.seekTo(line.timeSec)}
+                      >
+                        {line.text}
+                      </p>
+                    );
+                  })
+                ) : (
+                  lyricsData.plain.map((line, i) => (
+                    <p key={i} className="sh-lyric-line active">
+                      {line}
+                    </p>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* NEXT UP QUEUE DRAWER (VID-20261211-WA0006) */}
+          {showQueueDrawer && (
+            <div className="sh-music-sheet-backdrop" onClick={() => setShowQueueDrawer(false)}>
+              <div className="sh-music-sheet tall" onClick={(e) => e.stopPropagation()}>
+                <div className="sh-sheet-top">
+                  <h4>Next up</h4>
+                  <button
+                    type="button"
+                    className="sh-lyrics-close"
+                    onClick={() => setShowQueueDrawer(false)}
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+
+                <div className="sh-sheet-list">
+                  {upNextList.length === 0 ? (
+                    <div className="sh-music-empty-state" style={{ padding: '32px 12px' }}>
+                      <p>Swipe right on any song to add it to your queue.</p>
+                    </div>
+                  ) : (
+                    upNextList.map((item, idx) => (
+                      <div
+                        key={`${item.track.id}_${idx}`}
+                        className="sh-music-track-row"
+                        onClick={() => handlePlayTrack(item.track)}
+                      >
+                        <div className="sh-track-thumb-box">
+                          <img src={item.track.thumbnail} alt="" />
+                        </div>
+                        <div className="sh-track-meta">
+                          <span className="sh-track-title">{item.track.title}</span>
+                          <span className="sh-track-artist">
+                            {item.track.artist}
+                            {item.source === 'queued' ? ' • Queued' : ''}
+                          </span>
+                        </div>
+                        {item.source === 'queued' && typeof item.queueIdx === 'number' && (
+                          <button
+                            type="button"
+                            className="sh-track-heart-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              shinziMusicService.removeFromUpNext(item.queueIdx!);
+                            }}
+                            title="Remove from queue"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </div>
+
+        {/* CREATE / EDIT PLAYLIST CENTER MODAL */}
+        {playlistModal && (
+          <div className="sh-pl-modal-backdrop" onClick={() => setPlaylistModal(null)}>
+            <div className="sh-pl-modal-box" onClick={(e) => e.stopPropagation()}>
+              <h3>{playlistModal.mode === 'create' ? 'Create playlist' : 'Edit playlist'}</h3>
+              <div className="sh-pl-modal-square">
+                <Plus size={36} color="#ffffff" />
+              </div>
+              <input
+                type="text"
+                className="sh-pl-modal-input"
+                placeholder="Playlist name..."
+                value={playlistNameInput}
+                onChange={(e) => setPlaylistNameInput(e.target.value)}
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleCreateOrSavePlaylist();
+                }}
+              />
+              <button
+                type="button"
+                className="sh-pl-modal-submit"
+                onClick={handleCreateOrSavePlaylist}
+              >
+                {playlistModal.mode === 'create' ? 'Create' : 'Save'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

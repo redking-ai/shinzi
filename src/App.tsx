@@ -43,6 +43,9 @@ import { AppErrorManager } from './ErrorScreens';
 import { getCachedProfile, setCachedProfile, navigateTo } from './profileCache';
 import { updateUserPresence } from './presenceService';
 import { setActiveUserForTextStyles } from './textStyleService';
+import ShinziMusicModal from './music/ShinziMusicModal';
+import { ShinziMusicBar } from './music/ShinziMusicBar';
+import AppRequiredModal, { isAppOrDesktop } from './music/AppRequiredModal';
 
 import logo from './assets/hero.png';
 
@@ -65,6 +68,23 @@ export default function App() {
     typeof window !== 'undefined' ? window.location.search : ''
   );
   const [platformSuccessModal, setPlatformSuccessModal] = useState<string | null>(null);
+  const [showShinziMusic, setShowShinziMusic] = useState(false);
+  const [showAppRequired, setShowAppRequired] = useState(false);
+
+  const handleOpenMusic = () => {
+    if (isAppOrDesktop()) {
+      setShowShinziMusic(true);
+    } else {
+      setShowAppRequired(true);
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOpenMusicEvent = () => handleOpenMusic();
+    window.addEventListener('shinzi:openMusic', onOpenMusicEvent);
+    return () => window.removeEventListener('shinzi:openMusic', onOpenMusicEvent);
+  }, []);
 
   // Global OAuth callback handler (Spotify ?code=, YouTube & Facebook #access_token=)
   useEffect(() => {
@@ -217,7 +237,7 @@ export default function App() {
         try {
           const origin = window.location.origin;
           const redirectUri = origin.includes('vercel.app')
-            ? 'https://shinzi.vercel.app/'
+            ? 'https://shinzi.online/'
             : origin.includes('web.app')
             ? 'https://shinzi-fba29.web.app'
             : origin.startsWith('capacitor://')
@@ -859,6 +879,13 @@ useEffect(() => {
     <AppErrorManager currentUid={user?.uid || null}>
       <NotificationManager currentUid={user?.uid || null} />
       {renderContent()}
+      {user && <ShinziMusicBar onOpenMusic={handleOpenMusic} />}
+      {showShinziMusic && (
+        <ShinziMusicModal onClose={() => setShowShinziMusic(false)} />
+      )}
+      {showAppRequired && (
+        <AppRequiredModal onClose={() => setShowAppRequired(false)} />
+      )}
       {platformSuccessModal && (
         <SpotifyConfirmationModal
           platformId={platformSuccessModal}
