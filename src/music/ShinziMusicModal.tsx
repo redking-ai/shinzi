@@ -30,8 +30,6 @@ import {
   shinziMusicService,
   MusicTrack,
   MusicPlayerState,
-  UserMusicPlaylist,
-  SavedExternalPlaylist,
 } from './shinziMusicService';
 import {
   searchMusic,
@@ -727,7 +725,10 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                           <div
                             key={pl.id}
                             className="sh-music-quick-card"
-                            onClick={() => void openExternalPlaylist(pl)}
+                            onClick={() => void openExternalPlaylist({
+                          ...pl,
+                          tracks: pl.tracks?.map((t) => ({ ...t, duration: t.duration || '' })),
+                        })}
                           >
                             <img src={pl.thumbnail} alt={pl.title} className="sh-quick-pl-thumb" />
                             <div className="sh-music-quick-info">
@@ -848,7 +849,10 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                             <div
                               key={pl.id}
                               className="sh-music-track-row"
-                              onClick={() => void openExternalPlaylist(pl)}
+                              onClick={() => void openExternalPlaylist({
+                          ...pl,
+                          tracks: pl.tracks?.map((t) => ({ ...t, duration: t.duration || '' })),
+                        })}
                             >
                               <div className="sh-track-thumb-box">
                                 <img src={pl.thumbnail} alt={pl.title} />
@@ -967,7 +971,10 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                       <div
                         key={pl.id}
                         className="sh-library-row"
-                        onClick={() => void openExternalPlaylist(pl)}
+                        onClick={() => void openExternalPlaylist({
+                          ...pl,
+                          tracks: pl.tracks?.map((t) => ({ ...t, duration: t.duration || '' })),
+                        })}
                       >
                         <div className="sh-lib-cover">
                           <img src={pl.thumbnail} alt={pl.title} className="sh-pl-single-cover" />

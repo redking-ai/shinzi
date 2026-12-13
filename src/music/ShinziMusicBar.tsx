@@ -34,8 +34,8 @@ export const ShinziMusicBar: React.FC<ShinziMusicBarProps> = ({ onOpenMusic }) =
 
       <div className="shm-mini-content">
         <div className="shm-mini-thumb-wrap">
-          {state.currentTrack.cover ? (
-            <img src={state.currentTrack.cover} alt="" className="shm-mini-thumb" />
+          {state.currentTrack.thumbnail ? (
+            <img src={state.currentTrack.thumbnail} alt="" className="shm-mini-thumb" />
           ) : (
             <div className="shm-mini-thumb shm-mini-thumb-fallback">
               <Music size={16} />
