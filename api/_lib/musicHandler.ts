@@ -231,6 +231,35 @@ async function handleSearch(query: string, type: string) {
     return parsed.slice(0, 45);
   }
 
+  if (type === 'videos') {
+    const videosParam = decodeURIComponent('EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D');
+    const data = await ytmFetch('search', { query, params: videosParam });
+    const shelves = findShelves(data);
+    let allItems: any[] = [];
+    let continuation = '';
+    for (const s of shelves) {
+      if (Array.isArray(s.contents)) allItems.push(...s.contents);
+      const cont = s?.continuations?.[0]?.nextContinuationData?.continuation;
+      if (cont && !continuation) continuation = cont;
+    }
+    let parsed = extractSongsFromItems(allItems, true);
+    if (continuation && parsed.length < 40) {
+      try {
+        const nextData = await ytmFetch('search', { continuation });
+        const contItems = nextData?.continuationContents?.musicShelfContinuation?.contents || [];
+        const more = extractSongsFromItems(contItems, true);
+        const seen = new Set(parsed.map((x: any) => x.id));
+        for (const m of more) {
+          if (!seen.has(m.id)) {
+            seen.add(m.id);
+            parsed.push(m);
+          }
+        }
+      } catch {}
+    }
+    return parsed.slice(0, 45);
+  }
+
   // Search BOTH Songs & Videos on YouTube Music so music videos appear too!
   const songsParam = decodeURIComponent('EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D');
   const videosParam = decodeURIComponent('EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D');

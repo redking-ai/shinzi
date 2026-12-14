@@ -34,6 +34,7 @@ import {
 } from './shinziMusicService';
 import {
   searchMusic,
+  searchMusicVideos,
   searchMusicPlaylists,
   fetchMusicPlaylist,
   fetchArtistProfile,
@@ -56,7 +57,7 @@ interface ShinziMusicModalProps {
 }
 
 type TabKey = 'home' | 'search' | 'library';
-type SearchSubTab = 'songs' | 'playlists';
+type SearchSubTab = 'songs' | 'videos' | 'playlists';
 
 type ViewState =
   | { type: 'tabs' }
@@ -75,6 +76,7 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchSubTab, setSearchSubTab] = useState<SearchSubTab>('songs');
   const [searchSongs, setSearchSongs] = useState<MusicTrack[]>([]);
+  const [searchVideos, setSearchVideos] = useState<MusicTrack[]>([]);
   const [searchPlaylists, setSearchPlaylists] = useState<MusicPlaylistResult[]>([]);
   const [searchHistory, setSearchHistory] = useState<string[]>(() => getMusicSearchHistory());
   const [searching, setSearching] = useState(false);
@@ -210,6 +212,7 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
     const q = searchQuery.trim();
     if (!q) {
       setSearchSongs([]);
+      setSearchVideos([]);
       setSearchPlaylists([]);
       setSearching(false);
       return;
@@ -220,11 +223,13 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
       saveMusicSearchQuery(q);
       setSearchHistory(getMusicSearchHistory());
       try {
-        const [songsRes, plsRes] = await Promise.allSettled([
+        const [songsRes, vidsRes, plsRes] = await Promise.allSettled([
           searchMusic(q),
+          searchMusicVideos(q),
           searchMusicPlaylists(q),
         ]);
         if (songsRes.status === 'fulfilled') setSearchSongs(songsRes.value);
+        if (vidsRes.status === 'fulfilled') setSearchVideos(vidsRes.value);
         if (plsRes.status === 'fulfilled') setSearchPlaylists(plsRes.value);
       } finally {
         setSearching(false);
@@ -1057,7 +1062,7 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                     )}
                   </div>
 
-                  {/* 2 Tabs: Songs / Playlists when searching */}
+                  {/* 3 Tabs: Songs / Videos / Playlists when searching */}
                   {searchQuery.trim() ? (
                     <>
                       <div className="sh-search-subtabs">
@@ -1067,6 +1072,13 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                           onClick={() => setSearchSubTab('songs')}
                         >
                           Songs
+                        </button>
+                        <button
+                          type="button"
+                          className={`sh-search-subtab ${searchSubTab === 'videos' ? 'active' : ''}`}
+                          onClick={() => setSearchSubTab('videos')}
+                        >
+                          Videos
                         </button>
                         <button
                           type="button"
@@ -1085,6 +1097,17 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                       ) : searchSubTab === 'songs' ? (
                         <div className="sh-music-results-list">
                           {searchSongs.map((t) => renderTrackRow(t, searchSongs))}
+                        </div>
+                      ) : searchSubTab === 'videos' ? (
+                        <div className="sh-music-results-list">
+                          {searchVideos.length === 0 ? (
+                            <div className="sh-music-empty-state">
+                              <Tv size={36} opacity={0.35} />
+                              <p>No music videos found</p>
+                            </div>
+                          ) : (
+                            searchVideos.map((t) => renderTrackRow(t, searchVideos))
+                          )}
                         </div>
                       ) : (
                         <div className="sh-music-results-list">

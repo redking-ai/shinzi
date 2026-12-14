@@ -210,6 +210,21 @@ export async function searchMusic(query: string): Promise<MusicSearchResult[]> {
   return [];
 }
 
+export async function searchMusicVideos(query: string): Promise<MusicSearchResult[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  try {
+    const res = await fetch(
+      getAbsoluteApiUrl(`/api/music?action=search&type=videos&q=${encodeURIComponent(trimmed)}`)
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.results)) return data.results;
+    }
+  } catch {}
+  return [];
+}
+
 export async function searchMusicPlaylists(query: string): Promise<MusicPlaylistResult[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
