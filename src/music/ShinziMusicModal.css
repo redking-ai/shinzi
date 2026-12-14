@@ -851,6 +851,38 @@
   color: #ffffff;
 }
 
+.sh-artist-section-header-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: transparent;
+  border: none;
+  color: #ffffff;
+  padding: 0 0 12px;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  outline: none !important;
+}
+
+.sh-artist-section-header-btn h4 {
+  margin: 0;
+}
+
+.sh-albums-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 6px 14px 100px;
+}
+
+.sh-album-grid-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+}
+
 /* Persistent Mini Bar inside Modal (above Bottom Nav) */
 .sh-music-bottom-bar {
   position: absolute;

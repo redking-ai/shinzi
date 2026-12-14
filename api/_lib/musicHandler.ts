@@ -263,6 +263,13 @@ async function handleSearch(query: string, type: string) {
     videosList = extractSongsFromItems(items, true);
   }
 
+  const videoIds = new Set<string>(videosList.map((v: any) => v.id));
+
+  // If a song ID also exists in YouTube Music Videos, ensure isVideo = true
+  songsList = songsList.map((s: any) =>
+    videoIds.has(s.id) ? { ...s, isVideo: true } : s
+  );
+
   // Interleave top videos with songs so both music and music videos appear naturally
   const combined: any[] = [];
   const seen = new Set<string>();
@@ -283,7 +290,9 @@ async function handleSearch(query: string, type: string) {
     try {
       const nextData = await ytmFetch('search', { continuation });
       const contItems = nextData?.continuationContents?.musicShelfContinuation?.contents || [];
-      const more = extractSongsFromItems(contItems, false);
+      const more = extractSongsFromItems(contItems, false).map((s: any) =>
+        videoIds.has(s.id) ? { ...s, isVideo: true } : s
+      );
       for (const m of more) {
         if (!seen.has(m.id) && combined.length < 45) {
           seen.add(m.id);
@@ -345,7 +354,7 @@ async function handleArtistBrowse(artistId: string, artistName: string) {
   }
 
   if (!targetId) {
-    // Fallback: search songs by artist name
+    // Fallback: search songs by third-party creator name (return full ~45 songs, not just 10!)
     const songs = await handleSearch(artistName, 'songs');
     return {
       id: '',
@@ -353,6 +362,8 @@ async function handleArtistBrowse(artistId: string, artistName: string) {
       avatar: songs[0]?.thumbnail || '',
       subscribers: '',
       topSongs: songs.slice(0, 10),
+      allSongs: songs,
+      videos: songs.filter((s: any) => s.isVideo),
       albums: [],
     };
   }
@@ -365,17 +376,43 @@ async function handleArtistBrowse(artistId: string, artistName: string) {
 
   const shelves = findShelves(data);
   let topSongs: any[] = [];
+  let videos: any[] = [];
   const albums: any[] = [];
+  let allSongsBrowseId = '';
+  let allSongsParams = '';
+  let albumsBrowseId = '';
+  let albumsParams = '';
 
   for (const s of shelves) {
     const shelfTitle = getText(s?.title || s?.header?.musicCarouselShelfBasicHeaderRenderer?.title).toLowerCase();
-    if (s.contents && (shelfTitle.includes('song') || topSongs.length === 0)) {
+    const moreEp =
+      s?.bottomEndpoint?.browseEndpoint ||
+      s?.header?.musicCarouselShelfBasicHeaderRenderer?.moreContentButton?.buttonRenderer
+        ?.navigationEndpoint?.browseEndpoint;
+
+    if (shelfTitle.includes('video')) {
+      if (s.contents) {
+        const extractedVids = extractSongsFromItems(s.contents, true);
+        if (extractedVids.length > 0 && videos.length === 0) {
+          videos = extractedVids;
+        }
+      }
+    } else if (s.contents && (shelfTitle.includes('song') || topSongs.length === 0)) {
       const extracted = extractSongsFromItems(s.contents);
       if (extracted.length > 0 && topSongs.length === 0) {
         topSongs = extracted.slice(0, 10);
+        if (moreEp?.browseId) {
+          allSongsBrowseId = moreEp.browseId;
+          allSongsParams = moreEp.params || '';
+        }
       }
     }
+
     if (s.contents && (shelfTitle.includes('album') || shelfTitle.includes('single'))) {
+      if (moreEp?.browseId && !albumsBrowseId) {
+        albumsBrowseId = moreEp.browseId;
+        albumsParams = moreEp.params || '';
+      }
       for (const item of s.contents) {
         const twoRow = item?.musicTwoRowItemRenderer;
         if (!twoRow) continue;
@@ -391,11 +428,79 @@ async function handleArtistBrowse(artistId: string, artistName: string) {
     }
   }
 
+  let allSongs: any[] = [];
   if (topSongs.length === 0) {
-    topSongs = (await handleSearch(name, 'songs')).slice(0, 10);
+    allSongs = await handleSearch(name, 'songs');
+    topSongs = allSongs.slice(0, 10);
   }
 
-  return { id: targetId, name, avatar, subscribers, topSongs, albums };
+  return {
+    id: targetId,
+    name,
+    avatar,
+    subscribers,
+    topSongs,
+    allSongs: allSongs.length > 0 ? allSongs : undefined,
+    videos,
+    albums,
+    allSongsBrowseId: allSongsBrowseId || undefined,
+    allSongsParams: allSongsParams || undefined,
+    albumsBrowseId: albumsBrowseId || undefined,
+    albumsParams: albumsParams || undefined,
+  };
+}
+
+async function handleArtistSongsBrowse(browseId: string, params: string, artistName: string) {
+  if (browseId) {
+    const body: any = { browseId };
+    if (params) body.params = params;
+    const data = await ytmFetch('browse', body);
+    const shelves = findShelves(data);
+    const items: any[] = [];
+    for (const s of shelves) {
+      if (Array.isArray(s.contents)) items.push(...s.contents);
+    }
+    const tracks = extractSongsFromItems(items);
+    if (tracks.length > 0) return tracks;
+  }
+  if (artistName) {
+    return handleSearch(artistName, 'songs');
+  }
+  return [];
+}
+
+async function handleArtistAlbumsBrowse(browseId: string, params: string) {
+  if (!browseId) return [];
+  const body: any = { browseId };
+  if (params) body.params = params;
+  const data = await ytmFetch('browse', body);
+  const albums: any[] = [];
+
+  const collectTwoRow = (node: any) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.musicTwoRowItemRenderer) {
+      const twoRow = node.musicTwoRowItemRenderer;
+      const bid = twoRow?.navigationEndpoint?.browseEndpoint?.browseId || '';
+      if (bid) {
+        albums.push({
+          id: bid,
+          title: getText(twoRow?.title),
+          year: getText(twoRow?.subtitle),
+          thumbnail: bestThumb(twoRow?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails),
+        });
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) collectTwoRow(item);
+    } else {
+      for (const val of Object.values(node)) {
+        if (val && typeof val === 'object') collectTwoRow(val);
+      }
+    }
+  };
+  collectTwoRow(data);
+  return albums;
 }
 
 export default {
@@ -428,6 +533,21 @@ export default {
         if (!id && !name) return jsonResponse({ error: 'Missing artist id or name' }, 400);
         const artist = await handleArtistBrowse(id, name);
         return jsonResponse({ artist }, 200, 900);
+      }
+
+      if (action === 'artist_songs') {
+        const browseId = (url.searchParams.get('browseId') || '').trim();
+        const params = (url.searchParams.get('params') || '').trim();
+        const name = (url.searchParams.get('name') || '').trim();
+        const tracks = await handleArtistSongsBrowse(browseId, params, name);
+        return jsonResponse({ tracks }, 200, 900);
+      }
+
+      if (action === 'artist_albums') {
+        const browseId = (url.searchParams.get('browseId') || '').trim();
+        const params = (url.searchParams.get('params') || '').trim();
+        const albums = await handleArtistAlbumsBrowse(browseId, params);
+        return jsonResponse({ albums }, 200, 900);
       }
 
       if (action === 'feed') {

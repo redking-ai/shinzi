@@ -20,18 +20,26 @@ export interface MusicPlaylistResult {
   tracks?: MusicSearchResult[];
 }
 
+export interface MusicArtistAlbum {
+  id: string;
+  title: string;
+  year: string;
+  thumbnail: string;
+}
+
 export interface MusicArtistProfile {
   id: string;
   name: string;
   avatar: string;
   subscribers?: string;
   topSongs: MusicSearchResult[];
-  albums: Array<{
-    id: string;
-    title: string;
-    year: string;
-    thumbnail: string;
-  }>;
+  allSongs?: MusicSearchResult[];
+  videos?: MusicSearchResult[];
+  albums: MusicArtistAlbum[];
+  allSongsBrowseId?: string;
+  allSongsParams?: string;
+  albumsBrowseId?: string;
+  albumsParams?: string;
 }
 
 const RECENTS_KEY = 'shinzi_music_recents';
@@ -245,6 +253,41 @@ export async function fetchArtistProfile(artistName: string, artistId?: string):
     }
   } catch {}
   return null;
+}
+
+export async function fetchArtistAllSongs(
+  browseId: string | undefined,
+  params: string | undefined,
+  artistName: string
+): Promise<MusicSearchResult[]> {
+  try {
+    const qs = new URLSearchParams({ action: 'artist_songs', name: artistName });
+    if (browseId) qs.set('browseId', browseId);
+    if (params) qs.set('params', params);
+    const res = await fetch(getAbsoluteApiUrl(`/api/music?${qs.toString()}`));
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.tracks)) return data.tracks;
+    }
+  } catch {}
+  return [];
+}
+
+export async function fetchArtistAllAlbums(
+  browseId: string | undefined,
+  params: string | undefined
+): Promise<MusicArtistAlbum[]> {
+  if (!browseId) return [];
+  try {
+    const qs = new URLSearchParams({ action: 'artist_albums', browseId });
+    if (params) qs.set('params', params);
+    const res = await fetch(getAbsoluteApiUrl(`/api/music?${qs.toString()}`));
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.albums)) return data.albums;
+    }
+  } catch {}
+  return [];
 }
 
 export async function fetchMusicFeed(): Promise<MusicPlaylistResult[]> {

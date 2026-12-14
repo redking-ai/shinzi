@@ -13,6 +13,7 @@ import {
   Repeat,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   Music,
   Plus,
   Check,
@@ -36,12 +37,15 @@ import {
   searchMusicPlaylists,
   fetchMusicPlaylist,
   fetchArtistProfile,
+  fetchArtistAllSongs,
+  fetchArtistAllAlbums,
   fetchMusicFeed,
   getMusicSearchHistory,
   saveMusicSearchQuery,
   removeMusicSearchQuery,
   MusicPlaylistResult,
   MusicArtistProfile,
+  MusicArtistAlbum,
 } from '../noteMusicService';
 import { fetchLyrics, LyricsResult } from './lyricsService';
 import './ShinziMusicModal.css';
@@ -57,6 +61,8 @@ type ViewState =
   | { type: 'tabs' }
   | { type: 'playlist'; source: 'favorites' | 'user' | 'external'; id?: string; external?: MusicPlaylistResult }
   | { type: 'artist'; name: string; artistId?: string }
+  | { type: 'artist_songs'; name: string; artistId?: string }
+  | { type: 'artist_albums'; name: string; artistId?: string }
   | { type: 'history' };
 
 export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
@@ -82,6 +88,10 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
   const [loadingPlaylist, setLoadingPlaylist] = useState(false);
   const [loadedArtist, setLoadedArtist] = useState<MusicArtistProfile | null>(null);
   const [loadingArtist, setLoadingArtist] = useState(false);
+  const [artistAllSongs, setArtistAllSongs] = useState<MusicTrack[]>([]);
+  const [loadingArtistSongs, setLoadingArtistSongs] = useState(false);
+  const [artistAllAlbums, setArtistAllAlbums] = useState<MusicArtistAlbum[]>([]);
+  const [loadingArtistAlbums, setLoadingArtistAlbums] = useState(false);
 
   // Inner player, Save-to-Playlist sheet, Lyrics sheet, Queue drawer
   const [isInnerExpanded, setIsInnerExpanded] = useState(playerState.isExpanded);
@@ -254,9 +264,45 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
     setView({ type: 'artist', name, artistId });
     setLoadingArtist(true);
     setLoadedArtist(null);
+    setArtistAllSongs([]);
+    setArtistAllAlbums([]);
     const data = await fetchArtistProfile(name, artistId);
     setLoadedArtist(data);
+    if (data?.allSongs && data.allSongs.length > 0) {
+      setArtistAllSongs(data.allSongs);
+    }
     setLoadingArtist(false);
+  };
+
+  const openArtistAllSongs = async () => {
+    if (!loadedArtist) return;
+    setView({ type: 'artist_songs', name: loadedArtist.name, artistId: loadedArtist.id });
+    if (artistAllSongs.length > 0) return;
+    setLoadingArtistSongs(true);
+    const tracks = await fetchArtistAllSongs(
+      loadedArtist.allSongsBrowseId,
+      loadedArtist.allSongsParams,
+      loadedArtist.name
+    );
+    setArtistAllSongs(tracks.length > 0 ? tracks : loadedArtist.topSongs);
+    setLoadingArtistSongs(false);
+  };
+
+  const openArtistAllAlbums = async () => {
+    if (!loadedArtist) return;
+    setView({ type: 'artist_albums', name: loadedArtist.name, artistId: loadedArtist.id });
+    if (artistAllAlbums.length > 0) return;
+    if (loadedArtist.albumsBrowseId) {
+      setLoadingArtistAlbums(true);
+      const list = await fetchArtistAllAlbums(
+        loadedArtist.albumsBrowseId,
+        loadedArtist.albumsParams
+      );
+      setArtistAllAlbums(list.length > 0 ? list : loadedArtist.albums);
+      setLoadingArtistAlbums(false);
+    } else {
+      setArtistAllAlbums(loadedArtist.albums);
+    }
   };
 
   // Swipe-Right to Add to Queue (SoundCloud style)
@@ -523,7 +569,14 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
 
               {loadedArtist.topSongs.length > 0 && (
                 <div className="sh-artist-section">
-                  <h4>Top songs</h4>
+                  <button
+                    type="button"
+                    className="sh-artist-section-header-btn"
+                    onClick={() => void openArtistAllSongs()}
+                  >
+                    <h4>Top songs</h4>
+                    <ChevronRight size={20} />
+                  </button>
                   <div className="sh-music-results-list">
                     {loadedArtist.topSongs.slice(0, 10).map((t, idx) =>
                       renderTrackRow(t, loadedArtist.topSongs, idx + 1)
@@ -534,7 +587,14 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
 
               {loadedArtist.albums.length > 0 && (
                 <div className="sh-artist-section">
-                  <h4>Albums & Singles</h4>
+                  <button
+                    type="button"
+                    className="sh-artist-section-header-btn"
+                    onClick={() => void openArtistAllAlbums()}
+                  >
+                    <h4>Albums & Singles</h4>
+                    <ChevronRight size={20} />
+                  </button>
                   <div className="sh-shelf-cards-row">
                     {loadedArtist.albums.map((alb) => (
                       <div
@@ -560,8 +620,118 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                   </div>
                 </div>
               )}
+
+              {loadedArtist.videos && loadedArtist.videos.length > 0 && (
+                <div className="sh-artist-section">
+                  <h4>Videos</h4>
+                  <div className="sh-music-results-list">
+                    {loadedArtist.videos.slice(0, 10).map((t) =>
+                      renderTrackRow(t, loadedArtist.videos!)
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="sh-artist-section">
+                <button
+                  type="button"
+                  className="sh-artist-section-header-btn"
+                  onClick={() => void openArtistAllSongs()}
+                >
+                  <h4>All songs</h4>
+                  <ChevronRight size={20} />
+                </button>
+                <div className="sh-music-results-list">
+                  {(artistAllSongs.length > 0 ? artistAllSongs : loadedArtist.topSongs)
+                    .slice(0, 8)
+                    .map((t) =>
+                      renderTrackRow(
+                        t,
+                        artistAllSongs.length > 0 ? artistAllSongs : loadedArtist.topSongs
+                      )
+                    )}
+                </div>
+              </div>
             </div>
           ) : null}
+        </div>
+      );
+    }
+
+    if (view.type === 'artist_songs') {
+      return (
+        <div className="sh-music-subpage">
+          <div className="sh-subpage-header">
+            <button
+              type="button"
+              className="sh-sub-back-btn"
+              onClick={() =>
+                setView({ type: 'artist', name: view.name, artistId: view.artistId })
+              }
+            >
+              <ChevronLeft size={24} />
+            </button>
+            <h3>{view.name} • All Songs</h3>
+          </div>
+          {loadingArtistSongs ? (
+            <div className="sh-music-loading-state">
+              <div className="sh-music-loading-spinner" />
+              <span>Loading all songs...</span>
+            </div>
+          ) : (
+            <div className="sh-music-results-list" style={{ padding: '0 14px 100px' }}>
+              {artistAllSongs.map((t, idx) => renderTrackRow(t, artistAllSongs, idx + 1))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (view.type === 'artist_albums') {
+      return (
+        <div className="sh-music-subpage">
+          <div className="sh-subpage-header">
+            <button
+              type="button"
+              className="sh-sub-back-btn"
+              onClick={() =>
+                setView({ type: 'artist', name: view.name, artistId: view.artistId })
+              }
+            >
+              <ChevronLeft size={24} />
+            </button>
+            <h3>{view.name} • Albums & Singles</h3>
+          </div>
+          {loadingArtistAlbums ? (
+            <div className="sh-music-loading-state">
+              <div className="sh-music-loading-spinner" />
+              <span>Loading albums...</span>
+            </div>
+          ) : (
+            <div className="sh-albums-grid">
+              {artistAllAlbums.map((alb) => (
+                <div
+                  key={alb.id}
+                  className="sh-album-grid-card"
+                  onClick={() =>
+                    void openExternalPlaylist({
+                      id: alb.id,
+                      title: alb.title,
+                      author: view.name,
+                      trackCount: 0,
+                      thumbnail: alb.thumbnail,
+                    })
+                  }
+                >
+                  <div className="sh-card-thumb-wrap">
+                    <img src={alb.thumbnail} alt={alb.title} />
+                  </div>
+                  <div className="sh-card-title">{alb.title}</div>
+                  <div className="sh-card-artist">{alb.year}</div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       );
     }
