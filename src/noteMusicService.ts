@@ -290,6 +290,19 @@ export async function fetchArtistAllAlbums(
   return [];
 }
 
+export async function findMatchingVideoId(title: string, artist: string): Promise<string | null> {
+  if (!title) return null;
+  try {
+    const qs = new URLSearchParams({ action: 'video_match', title, artist });
+    const res = await fetch(getAbsoluteApiUrl(`/api/music?${qs.toString()}`));
+    if (res.ok) {
+      const data = await res.json();
+      return data?.videoId || null;
+    }
+  } catch {}
+  return null;
+}
+
 export async function fetchMusicFeed(): Promise<MusicPlaylistResult[]> {
   try {
     const res = await fetch(getAbsoluteApiUrl(`/api/music?action=feed`));

@@ -503,6 +503,40 @@ async function handleArtistAlbumsBrowse(browseId: string, params: string) {
   return albums;
 }
 
+async function handleVideoMatch(title: string, artist: string): Promise<string | null> {
+  const cleanTitle = title
+    .replace(/\([^)]*(slowed|reverb|tiktok|loop|1 hour|official|video|audio|lyrics|bass boosted)[^)]*\)/gi, '')
+    .replace(/\[[^\]]*\]/g, '')
+    .trim();
+  const query = `${cleanTitle || title} ${artist}`.trim();
+  if (!query) return null;
+
+  const videosParam = decodeURIComponent('EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D');
+  const data = await ytmFetch('search', { query, params: videosParam });
+  const shelves = findShelves(data);
+  const items: any[] = [];
+  for (const s of shelves) {
+    if (Array.isArray(s.contents)) items.push(...s.contents);
+  }
+  const videos = extractSongsFromItems(items, true);
+  if (videos.length === 0) return null;
+
+  const titleTokens = (cleanTitle || title)
+    .toLowerCase()
+    .split(/[^a-z0-9\u00c0-\u024f]+/i)
+    .filter((w) => w.length >= 2);
+
+  if (titleTokens.length === 0) return videos[0].id;
+
+  const matched = videos.find((v: any) => {
+    const cand = `${v.title} ${v.artist}`.toLowerCase();
+    const hits = titleTokens.filter((w) => cand.includes(w));
+    return hits.length >= Math.min(2, titleTokens.length);
+  });
+
+  return matched ? matched.id : null;
+}
+
 export default {
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -548,6 +582,13 @@ export default {
         const params = (url.searchParams.get('params') || '').trim();
         const albums = await handleArtistAlbumsBrowse(browseId, params);
         return jsonResponse({ albums }, 200, 900);
+      }
+
+      if (action === 'video_match') {
+        const title = (url.searchParams.get('title') || '').trim();
+        const artist = (url.searchParams.get('artist') || '').trim();
+        const videoId = await handleVideoMatch(title, artist);
+        return jsonResponse({ videoId }, 200, 1800);
       }
 
       if (action === 'feed') {

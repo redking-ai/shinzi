@@ -40,6 +40,7 @@ import {
   fetchArtistAllSongs,
   fetchArtistAllAlbums,
   fetchMusicFeed,
+  findMatchingVideoId,
   getMusicSearchHistory,
   saveMusicSearchQuery,
   removeMusicSearchQuery,
@@ -117,6 +118,42 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
   const userScrollResetTimer = useRef<any>(null);
   const swipeStartY = useRef<number>(0);
   const didSwipeRef = useRef<boolean>(false);
+  const [matchedVideoId, setMatchedVideoId] = useState<string | null>(null);
+  const [checkingVideo, setCheckingVideo] = useState(false);
+  const videoMatchCacheRef = useRef<Record<string, string | null>>({});
+
+  // Resolve matching music video when Video mode is enabled
+  useEffect(() => {
+    const track = playerState.currentTrack;
+    if (!playerState.isVideoMode || !track) {
+      setCheckingVideo(false);
+      return;
+    }
+    if (track.isVideo) {
+      setMatchedVideoId(track.id);
+      setCheckingVideo(false);
+      return;
+    }
+    if (track.id in videoMatchCacheRef.current) {
+      setMatchedVideoId(videoMatchCacheRef.current[track.id]);
+      setCheckingVideo(false);
+      return;
+    }
+    let cancelled = false;
+    setCheckingVideo(true);
+    setMatchedVideoId(null);
+    findMatchingVideoId(track.title, track.artist)
+      .then((vid) => {
+        videoMatchCacheRef.current[track.id] = vid;
+        if (!cancelled) setMatchedVideoId(vid);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingVideo(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [playerState.isVideoMode, playerState.currentTrack?.id]);
 
   // Swipe-to-queue tracking
   const swipeStartX = useRef<number>(0);
@@ -455,10 +492,15 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
 
           <div className="sh-track-meta">
             <span className="sh-track-title">{track.title}</span>
-            <span className="sh-track-artist">
-              {track.artist}
-              {track.isVideo ? ' • Video' : ''}
-            </span>
+            <div className="sh-track-sub-row">
+              <span className="sh-track-artist">{track.artist}</span>
+              {track.isVideo && (
+                <span className="sh-track-video-pill">
+                  <Tv size={10} />
+                  VIDEO
+                </span>
+              )}
+            </div>
           </div>
 
         <div className="sh-track-actions">
@@ -1334,10 +1376,15 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
               {/* Artwork or Live Video Player */}
               <div className="sh-inner-artwork-container">
                 {playerState.isVideoMode ? (
-                  playerState.currentTrack.isVideo ? (
+                  checkingVideo ? (
+                    <div className="sh-video-unavailable-box">
+                      <div className="sh-music-loading-spinner" />
+                      <span>Finding music video...</span>
+                    </div>
+                  ) : matchedVideoId ? (
                     <iframe
                       className="sh-inner-video-iframe"
-                      src={`https://www.youtube.com/embed/${playerState.currentTrack.id}?autoplay=1&start=${Math.floor(
+                      src={`https://www.youtube.com/embed/${matchedVideoId}?autoplay=1&start=${Math.floor(
                         playerState.currentTime
                       )}&playsinline=1&rel=0`}
                       title={playerState.currentTrack.title}

@@ -798,6 +798,13 @@ class ShinziMusicService {
 
   public setVideoMode(enabled: boolean) {
     this.isVideoMode = enabled;
+    try {
+      if (enabled) {
+        this.player?.mute?.();
+      } else {
+        this.player?.unMute?.();
+      }
+    } catch {}
     this.emit();
   }
 
