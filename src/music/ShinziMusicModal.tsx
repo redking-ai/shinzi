@@ -166,7 +166,8 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
 
   // Dock the SINGLE YT.Player into either Fullscreen Video box or Modal Mini Bar
   useEffect(() => {
-    if (playerState.isVideoMode && matchedVideoId) {
+    const sheetOpen = showLyricsSheet || showSaveSheet || showQueueDrawer || Boolean(playlistModal);
+    if (playerState.isVideoMode && matchedVideoId && !sheetOpen) {
       if (isInnerExpanded && innerVideoHostRef.current) {
         shinziMusicService.dockVideo(innerVideoHostRef.current);
       } else if (!isInnerExpanded && modalMiniVideoRef.current) {
@@ -177,7 +178,16 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
     } else {
       shinziMusicService.dockVideo(null);
     }
-  }, [playerState.isVideoMode, matchedVideoId, isInnerExpanded, playerState.currentTrack?.id]);
+  }, [
+    playerState.isVideoMode,
+    matchedVideoId,
+    isInnerExpanded,
+    playerState.currentTrack?.id,
+    showLyricsSheet,
+    showSaveSheet,
+    showQueueDrawer,
+    playlistModal,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -1434,7 +1444,13 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                       <span>Finding music video...</span>
                     </div>
                   ) : matchedVideoId ? (
-                    <div ref={innerVideoHostRef} className="sh-video-dock-host" />
+                    <>
+                      <img
+                        src={playerState.currentTrack.thumbnail}
+                        alt={playerState.currentTrack.title}
+                      />
+                      <div ref={innerVideoHostRef} className="sh-video-dock-host" />
+                    </>
                   ) : (
                     <div className="sh-video-unavailable-box">
                       <Tv size={36} opacity={0.65} />

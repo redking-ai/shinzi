@@ -384,11 +384,11 @@
   height: 100%;
   overflow: hidden;
   border-radius: inherit;
-  background: #000000;
+  background: transparent;
   pointer-events: none;
 }
 
-.sh-video-dock-host iframe {
+#shinzi-music-yt-container iframe {
   width: 100% !important;
   height: 100% !important;
   border: 0 !important;

@@ -89,6 +89,8 @@ class ShinziMusicService {
   private userPaused = false;
   private isSeeking = false;
   private seekGuardTimer: any = null;
+  private dockTarget: HTMLElement | null = null;
+  private dockSyncInterval: any = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -863,36 +865,59 @@ class ShinziMusicService {
   }
 
   public dockVideo(targetEl: HTMLElement | null) {
+    this.dockTarget = targetEl;
+    if (this.dockSyncInterval) {
+      clearInterval(this.dockSyncInterval);
+      this.dockSyncInterval = null;
+    }
+    this.syncDockPosition();
+    if (targetEl) {
+      this.dockSyncInterval = setInterval(() => this.syncDockPosition(), 120);
+    }
+  }
+
+  private syncDockPosition() {
     const container = document.getElementById('shinzi-music-yt-container');
     if (!container) return;
-    if (targetEl) {
-      if (container.parentElement !== targetEl) {
-        targetEl.appendChild(container);
-      }
-      container.style.position = 'absolute';
-      container.style.inset = '0';
-      container.style.bottom = '0';
-      container.style.right = '0';
-      container.style.width = '100%';
-      container.style.height = '100%';
-      container.style.opacity = '1';
-      container.style.pointerEvents = 'none';
-      container.style.zIndex = '2';
-      container.style.borderRadius = 'inherit';
-    } else {
-      if (container.parentElement !== document.body) {
-        document.body.appendChild(container);
-      }
-      container.style.position = 'fixed';
-      container.style.inset = 'auto';
-      container.style.bottom = '0px';
-      container.style.right = '0px';
-      container.style.width = '240px';
-      container.style.height = '135px';
-      container.style.opacity = '0.01';
-      container.style.pointerEvents = 'none';
-      container.style.zIndex = '-1';
+
+    // Never move the iframe in the DOM (moving it reloads/resets YT.Player in WebView!)
+    if (container.parentElement !== document.body) {
+      document.body.appendChild(container);
     }
+
+    const targetEl = this.dockTarget;
+    if (targetEl && document.body.contains(targetEl)) {
+      const rect = targetEl.getBoundingClientRect();
+      if (rect.width > 10 && rect.height > 10) {
+        const isModalOpen = Boolean(document.querySelector('.sh-music-backdrop'));
+        container.style.position = 'fixed';
+        container.style.top = `${Math.round(rect.top)}px`;
+        container.style.left = `${Math.round(rect.left)}px`;
+        container.style.bottom = 'auto';
+        container.style.right = 'auto';
+        container.style.width = `${Math.round(rect.width)}px`;
+        container.style.height = `${Math.round(rect.height)}px`;
+        container.style.borderRadius = rect.width < 80 ? '7px' : '16px';
+        container.style.zIndex = isModalOpen ? '100001' : '8801';
+        container.style.pointerEvents = 'none';
+        container.style.overflow = 'hidden';
+        // Keep artwork visible behind container while buffering on slow networks
+        container.style.opacity = this.isBuffering && this.currentTime < 0.2 ? '0.01' : '1';
+        return;
+      }
+    }
+
+    container.style.position = 'fixed';
+    container.style.top = 'auto';
+    container.style.left = 'auto';
+    container.style.bottom = '0px';
+    container.style.right = '0px';
+    container.style.width = '240px';
+    container.style.height = '135px';
+    container.style.borderRadius = '0px';
+    container.style.opacity = '0.01';
+    container.style.pointerEvents = 'none';
+    container.style.zIndex = '-1';
   }
 
   public setExpanded(expanded: boolean) {
