@@ -387,17 +387,22 @@ class ShinziMusicService {
       container.style.opacity = '0.01';
       container.style.pointerEvents = 'none';
       container.style.zIndex = '-1';
+      container.style.overflow = 'hidden';
       container.innerHTML = '<div id="shinzi-music-yt-iframe"></div>';
       document.body.appendChild(container);
     }
 
     try {
       this.player = new (window as any).YT.Player('shinzi-music-yt-iframe', {
-        height: '135',
-        width: '240',
+        height: '100%',
+        width: '100%',
         playerVars: {
           autoplay: 1,
           controls: 0,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
+          modestbranding: 1,
           playsinline: 1,
           rel: 0,
         },
@@ -611,6 +616,10 @@ class ShinziMusicService {
 
     this.currentTrack = track;
     this.currentTime = 0;
+    // Auto-switch to Video mode when a Video track starts, Audio mode for audio tracks
+    if (!fromHistoryBack) {
+      this.isVideoMode = Boolean(track.isVideo);
+    }
     // Use real duration from track metadata immediately (never fake 3:00!)
     this.duration = track.durationSeconds && track.durationSeconds > 0 ? track.durationSeconds : 0;
     this.userPaused = false;
@@ -618,7 +627,10 @@ class ShinziMusicService {
     this.isBuffering = true;
     this.recordHistory(track);
 
-    if (this.isNativeAndroid()) {
+    if (this.isNativeAndroid() && !this.isVideoMode) {
+      try {
+        this.player?.pauseVideo?.();
+      } catch {}
       this.isPlaying = true;
       this.emit();
       this.getNativePlugin()?.musicPlayTrack?.({
@@ -631,6 +643,12 @@ class ShinziMusicService {
       return;
     }
 
+    if (this.isNativeAndroid() && this.isVideoMode) {
+      try {
+        this.getNativePlugin()?.musicPause?.().catch?.(() => {});
+      } catch {}
+    }
+
     if (!this.isReady || !this.player?.loadVideoById) {
       this.pendingTrack = track;
       this.isPlaying = true;
@@ -639,6 +657,7 @@ class ShinziMusicService {
     }
 
     try {
+      this.player.unMute?.();
       this.player.loadVideoById({
         videoId: track.id,
         startSeconds: 0,
@@ -661,7 +680,7 @@ class ShinziMusicService {
 
   public resume() {
     this.userPaused = false;
-    if (this.isNativeAndroid()) {
+    if (this.isNativeAndroid() && !this.isVideoMode) {
       this.isPlaying = true;
       this.emit();
       this.getNativePlugin()?.musicResume?.().catch?.(() => {});
@@ -681,7 +700,7 @@ class ShinziMusicService {
 
   public pause() {
     this.userPaused = true;
-    if (this.isNativeAndroid()) {
+    if (this.isNativeAndroid() && !this.isVideoMode) {
       this.isPlaying = false;
       this.emit();
       this.getNativePlugin()?.musicPause?.().catch?.(() => {});
@@ -762,7 +781,7 @@ class ShinziMusicService {
     }, 1200);
     this.emit();
 
-    if (this.isNativeAndroid()) {
+    if (this.isNativeAndroid() && !this.isVideoMode) {
       this.getNativePlugin()?.musicSeek?.({ positionSec: target }).catch?.(() => {});
       return;
     }
@@ -796,16 +815,84 @@ class ShinziMusicService {
     this.emit();
   }
 
-  public setVideoMode(enabled: boolean) {
+  public setVideoMode(enabled: boolean, videoIdOverride?: string) {
     this.isVideoMode = enabled;
+    const targetId = videoIdOverride || this.currentTrack?.id;
     try {
       if (enabled) {
-        this.player?.mute?.();
+        if (this.isNativeAndroid()) {
+          this.getNativePlugin()?.musicPause?.().catch?.(() => {});
+        }
+        if (this.isReady && this.player && targetId) {
+          this.player.unMute?.();
+          const currentLoadedUrl = this.player.getVideoUrl?.() || '';
+          if (!currentLoadedUrl.includes(targetId)) {
+            this.player.loadVideoById({
+              videoId: targetId,
+              startSeconds: Math.floor(this.currentTime),
+            });
+          } else if (this.isPlaying) {
+            this.player.playVideo?.();
+          }
+        }
       } else {
-        this.player?.unMute?.();
+        if (this.isNativeAndroid() && this.currentTrack) {
+          this.player?.pauseVideo?.();
+          if (this.isPlaying) {
+            this.getNativePlugin()?.musicPlayTrack?.({
+              videoId: this.currentTrack.id,
+              title: this.currentTrack.title,
+              artist: this.currentTrack.artist,
+              artworkUrl: this.currentTrack.thumbnail || '',
+              durationSec: Math.max(1, Math.round(this.duration || 180)),
+            }).catch?.(() => {});
+          }
+        } else if (this.isReady && this.player && this.currentTrack) {
+          this.player.unMute?.();
+          const currentLoadedUrl = this.player.getVideoUrl?.() || '';
+          if (!currentLoadedUrl.includes(this.currentTrack.id)) {
+            this.player.loadVideoById({
+              videoId: this.currentTrack.id,
+              startSeconds: Math.floor(this.currentTime),
+            });
+          }
+        }
       }
     } catch {}
     this.emit();
+  }
+
+  public dockVideo(targetEl: HTMLElement | null) {
+    const container = document.getElementById('shinzi-music-yt-container');
+    if (!container) return;
+    if (targetEl) {
+      if (container.parentElement !== targetEl) {
+        targetEl.appendChild(container);
+      }
+      container.style.position = 'absolute';
+      container.style.inset = '0';
+      container.style.bottom = '0';
+      container.style.right = '0';
+      container.style.width = '100%';
+      container.style.height = '100%';
+      container.style.opacity = '1';
+      container.style.pointerEvents = 'none';
+      container.style.zIndex = '2';
+      container.style.borderRadius = 'inherit';
+    } else {
+      if (container.parentElement !== document.body) {
+        document.body.appendChild(container);
+      }
+      container.style.position = 'fixed';
+      container.style.inset = 'auto';
+      container.style.bottom = '0px';
+      container.style.right = '0px';
+      container.style.width = '240px';
+      container.style.height = '135px';
+      container.style.opacity = '0.01';
+      container.style.pointerEvents = 'none';
+      container.style.zIndex = '-1';
+    }
   }
 
   public setExpanded(expanded: boolean) {

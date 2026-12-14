@@ -377,6 +377,30 @@
   flex-shrink: 0;
 }
 
+.sh-video-dock-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  background: #000000;
+  pointer-events: none;
+}
+
+.sh-video-dock-host iframe {
+  width: 100% !important;
+  height: 100% !important;
+  border: 0 !important;
+  transform: scale(1.06);
+  pointer-events: none !important;
+}
+
+.sh-mini-artwork {
+  position: relative;
+  overflow: hidden;
+}
+
 .sh-video-unavailable-box {
   width: 100%;
   height: 100%;
@@ -1114,6 +1138,7 @@
 }
 
 .sh-inner-artwork-container {
+  position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
   max-width: 340px;

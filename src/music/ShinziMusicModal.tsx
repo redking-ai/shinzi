@@ -123,6 +123,8 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
   const [matchedVideoId, setMatchedVideoId] = useState<string | null>(null);
   const [checkingVideo, setCheckingVideo] = useState(false);
   const videoMatchCacheRef = useRef<Record<string, string | null>>({});
+  const innerVideoHostRef = useRef<HTMLDivElement>(null);
+  const modalMiniVideoRef = useRef<HTMLDivElement>(null);
 
   // Resolve matching music video when Video mode is enabled
   useEffect(() => {
@@ -137,8 +139,10 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
       return;
     }
     if (track.id in videoMatchCacheRef.current) {
-      setMatchedVideoId(videoMatchCacheRef.current[track.id]);
+      const cached = videoMatchCacheRef.current[track.id];
+      setMatchedVideoId(cached);
       setCheckingVideo(false);
+      if (cached) shinziMusicService.setVideoMode(true, cached);
       return;
     }
     let cancelled = false;
@@ -147,7 +151,10 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
     findMatchingVideoId(track.title, track.artist)
       .then((vid) => {
         videoMatchCacheRef.current[track.id] = vid;
-        if (!cancelled) setMatchedVideoId(vid);
+        if (!cancelled) {
+          setMatchedVideoId(vid);
+          if (vid) shinziMusicService.setVideoMode(true, vid);
+        }
       })
       .finally(() => {
         if (!cancelled) setCheckingVideo(false);
@@ -156,6 +163,27 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
       cancelled = true;
     };
   }, [playerState.isVideoMode, playerState.currentTrack?.id]);
+
+  // Dock the SINGLE YT.Player into either Fullscreen Video box or Modal Mini Bar
+  useEffect(() => {
+    if (playerState.isVideoMode && matchedVideoId) {
+      if (isInnerExpanded && innerVideoHostRef.current) {
+        shinziMusicService.dockVideo(innerVideoHostRef.current);
+      } else if (!isInnerExpanded && modalMiniVideoRef.current) {
+        shinziMusicService.dockVideo(modalMiniVideoRef.current);
+      } else {
+        shinziMusicService.dockVideo(null);
+      }
+    } else {
+      shinziMusicService.dockVideo(null);
+    }
+  }, [playerState.isVideoMode, matchedVideoId, isInnerExpanded, playerState.currentTrack?.id]);
+
+  useEffect(() => {
+    return () => {
+      shinziMusicService.dockVideo(null);
+    };
+  }, []);
 
   // Swipe-to-queue tracking
   const swipeStartX = useRef<number>(0);
@@ -1276,6 +1304,7 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
             <div className="sh-mini-left">
               <div className="sh-mini-artwork">
                 <img src={playerState.currentTrack.thumbnail} alt={playerState.currentTrack.title} />
+                {playerState.isVideoMode && <div ref={modalMiniVideoRef} className="sh-video-dock-host" />}
               </div>
               <div className="sh-mini-info">
                 <span className="sh-mini-title">{playerState.currentTrack.title}</span>
@@ -1405,15 +1434,7 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                       <span>Finding music video...</span>
                     </div>
                   ) : matchedVideoId ? (
-                    <iframe
-                      className="sh-inner-video-iframe"
-                      src={`https://www.youtube.com/embed/${matchedVideoId}?autoplay=1&start=${Math.floor(
-                        playerState.currentTime
-                      )}&playsinline=1&rel=0`}
-                      title={playerState.currentTrack.title}
-                      allow="autoplay; encrypted-media"
-                      allowFullScreen
-                    />
+                    <div ref={innerVideoHostRef} className="sh-video-dock-host" />
                   ) : (
                     <div className="sh-video-unavailable-box">
                       <Tv size={36} opacity={0.65} />
