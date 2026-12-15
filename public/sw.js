@@ -1,7 +1,10 @@
 // Shinzi Service Worker
-const CACHE_NAME = 'shinzi-v4';
+const CACHE_NAME = 'shinzi-v5';
 
 self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/index.html', '/manifest.json', '/icon-192.png'])).catch(() => {})
+  );
   self.skipWaiting();
 });
 
@@ -34,10 +37,10 @@ self.addEventListener('fetch', (event) => {
         const cached = await caches.match(event.request);
         if (cached) return cached;
         if (event.request.mode === 'navigate') {
-          const indexCached = await caches.match('/index.html');
-          if (indexCached) return indexCached;
+          const rootCached = (await caches.match('/')) || (await caches.match('/index.html'));
+          if (rootCached) return rootCached;
         }
-        return Response.error();
+        return new Response('', { status: 504, statusText: 'Offline' });
       })
   );
 });

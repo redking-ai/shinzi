@@ -67,6 +67,22 @@ public class MainActivity extends BridgeActivity {
                 settings.setDatabaseEnabled(true);
                 settings.setJavaScriptEnabled(true);
                 settings.setMediaPlaybackRequiresUserGesture(false);
+                try {
+                    ConnectivityManager initCm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                    boolean onlineNow = false;
+                    if (initCm != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            Network active = initCm.getActiveNetwork();
+                            android.net.NetworkCapabilities caps = active != null ? initCm.getNetworkCapabilities(active) : null;
+                            onlineNow = caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                        } else if (initCm.getActiveNetworkInfo() != null) {
+                            onlineNow = initCm.getActiveNetworkInfo().isConnected();
+                        }
+                    }
+                    settings.setCacheMode(onlineNow ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                } catch (Exception ignored) {
+                    settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+                }
                 CookieManager cookieManager = CookieManager.getInstance();
                 cookieManager.setAcceptCookie(true);
                 cookieManager.setAcceptThirdPartyCookies(webView, true);
@@ -80,6 +96,7 @@ public class MainActivity extends BridgeActivity {
                             if (url.startsWith("https://accounts.spotify.com") ||
                                 url.contains("spotify.com") ||
                                 url.startsWith("https://shinzi.online") ||
+                                url.startsWith("https://www.shinzi.online") ||
                                 url.startsWith("capacitor://") ||
                                 url.startsWith("shinzi://")) {
                                 return false;
@@ -94,6 +111,7 @@ public class MainActivity extends BridgeActivity {
                             if (url.startsWith("https://accounts.spotify.com") ||
                                 url.contains("spotify.com") ||
                                 url.startsWith("https://shinzi.online") ||
+                                url.startsWith("https://www.shinzi.online") ||
                                 url.startsWith("capacitor://") ||
                                 url.startsWith("shinzi://")) {
                                 return false;
@@ -119,7 +137,7 @@ public class MainActivity extends BridgeActivity {
                     @Override
                     public void onPageFinished(WebView view, String url) {
                         super.onPageFinished(view, url);
-                        if (url != null && url.startsWith("https://shinzi.online")) {
+                        if (url != null && (url.startsWith("https://shinzi.online") || url.startsWith("https://www.shinzi.online"))) {
                             isShowingOfflineError = false;
                             restoreAuthSessionIfPresent(view, MainActivity.this);
                         }
@@ -135,9 +153,21 @@ public class MainActivity extends BridgeActivity {
                             public void onAvailable(Network network) {
                                 runOnUiThread(() -> {
                                     WebView wv = getBridge().getWebView();
-                                    if (wv != null && isShowingOfflineError) {
-                                        isShowingOfflineError = false;
-                                        wv.loadUrl("https://shinzi.online");
+                                    if (wv != null) {
+                                        wv.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+                                        if (isShowingOfflineError) {
+                                            isShowingOfflineError = false;
+                                            wv.loadUrl("https://www.shinzi.online");
+                                        }
+                                    }
+                                });
+                            }
+                            @Override
+                            public void onLost(Network network) {
+                                runOnUiThread(() -> {
+                                    WebView wv = getBridge().getWebView();
+                                    if (wv != null) {
+                                        wv.getSettings().setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
                                     }
                                 });
                             }
