@@ -95,10 +95,10 @@ class ShinziMusicService {
   constructor() {
     if (typeof window !== 'undefined') {
       this.loadAllStorage();
+      this.initYouTube();
       if (this.isNativeAndroid()) {
         this.setupNativeListeners();
       } else {
-        this.initYouTube();
         this.setupMediaSessionHandlers();
       }
     }
@@ -416,9 +416,17 @@ class ShinziMusicService {
               const track = this.pendingTrack;
               this.pendingTrack = null;
               this.playTrack(track, this.queue);
+            } else if (this.isVideoMode && this.currentTrack) {
+              try {
+                this.player.loadVideoById({
+                  videoId: this.currentTrack.id,
+                  startSeconds: Math.floor(this.currentTime),
+                });
+              } catch {}
             }
           },
           onStateChange: (event: any) => {
+            if (this.isNativeAndroid() && !this.isVideoMode) return;
             const YT = (window as any).YT;
             if (!YT) return;
             if (event.data === YT.PlayerState.PLAYING) {
@@ -430,9 +438,11 @@ class ShinziMusicService {
               if (realDur > 0) this.duration = realDur;
               this.startProgress();
               this.updateMediaSession(true);
+              this.syncDockPosition();
               this.emit();
             } else if (event.data === YT.PlayerState.BUFFERING) {
               this.isBuffering = true;
+              this.syncDockPosition();
               this.emit();
             } else if (event.data === YT.PlayerState.PAUSED) {
               if (this.isSeeking) return;
@@ -452,6 +462,7 @@ class ShinziMusicService {
             }
           },
           onError: (e: any) => {
+            if (this.isNativeAndroid() && !this.isVideoMode) return;
             console.warn('Shinzi Music player error:', e);
             this.isBuffering = false;
             this.playNext();
