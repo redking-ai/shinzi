@@ -231,107 +231,35 @@ async function handleSearch(query: string, type: string) {
     return parsed.slice(0, 45);
   }
 
-  if (type === 'videos') {
-    const videosParam = decodeURIComponent('EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D');
-    const data = await ytmFetch('search', { query, params: videosParam });
-    const shelves = findShelves(data);
-    let allItems: any[] = [];
-    let continuation = '';
-    for (const s of shelves) {
-      if (Array.isArray(s.contents)) allItems.push(...s.contents);
-      const cont = s?.continuations?.[0]?.nextContinuationData?.continuation;
-      if (cont && !continuation) continuation = cont;
-    }
-    let parsed = extractSongsFromItems(allItems, true);
-    if (continuation && parsed.length < 40) {
-      try {
-        const nextData = await ytmFetch('search', { continuation });
-        const contItems = nextData?.continuationContents?.musicShelfContinuation?.contents || [];
-        const more = extractSongsFromItems(contItems, true);
-        const seen = new Set(parsed.map((x: any) => x.id));
-        for (const m of more) {
-          if (!seen.has(m.id)) {
-            seen.add(m.id);
-            parsed.push(m);
-          }
-        }
-      } catch {}
-    }
-    return parsed.slice(0, 45);
-  }
-
-  // Search BOTH Songs & Videos on YouTube Music so music videos appear too!
+  // Songs search (~40-45 items via continuation)
   const songsParam = decodeURIComponent('EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D');
-  const videosParam = decodeURIComponent('EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D');
-
-  const [songsRes, videosRes] = await Promise.allSettled([
-    ytmFetch('search', { query, params: songsParam }),
-    ytmFetch('search', { query, params: videosParam }),
-  ]);
-
-  let songsList: any[] = [];
+  const data = await ytmFetch('search', { query, params: songsParam });
+  const shelves = findShelves(data);
+  let allItems: any[] = [];
   let continuation = '';
-  if (songsRes.status === 'fulfilled') {
-    const shelves = findShelves(songsRes.value);
-    const items: any[] = [];
-    for (const s of shelves) {
-      if (Array.isArray(s.contents)) items.push(...s.contents);
-      const cont = s?.continuations?.[0]?.nextContinuationData?.continuation;
-      if (cont && !continuation) continuation = cont;
-    }
-    songsList = extractSongsFromItems(items, false);
+  for (const s of shelves) {
+    if (Array.isArray(s.contents)) allItems.push(...s.contents);
+    const cont = s?.continuations?.[0]?.nextContinuationData?.continuation;
+    if (cont && !continuation) continuation = cont;
   }
 
-  let videosList: any[] = [];
-  if (videosRes.status === 'fulfilled') {
-    const shelves = findShelves(videosRes.value);
-    const items: any[] = [];
-    for (const s of shelves) {
-      if (Array.isArray(s.contents)) items.push(...s.contents);
-    }
-    videosList = extractSongsFromItems(items, true);
-  }
-
-  const videoIds = new Set<string>(videosList.map((v: any) => v.id));
-
-  // If a song ID also exists in YouTube Music Videos, ensure isVideo = true
-  songsList = songsList.map((s: any) =>
-    videoIds.has(s.id) ? { ...s, isVideo: true } : s
-  );
-
-  // Interleave top videos with songs so both music and music videos appear naturally
-  const combined: any[] = [];
-  const seen = new Set<string>();
-  const maxLen = Math.max(songsList.length, videosList.length);
-  for (let i = 0; i < maxLen && combined.length < 45; i++) {
-    if (i < songsList.length && !seen.has(songsList[i].id)) {
-      seen.add(songsList[i].id);
-      combined.push(songsList[i]);
-    }
-    if (i < videosList.length && i < 15 && !seen.has(videosList[i].id)) {
-      seen.add(videosList[i].id);
-      combined.push(videosList[i]);
-    }
-  }
-
-  // Fetch 1 continuation page of songs if still under 40 items
-  if (continuation && combined.length < 40) {
+  let parsed = extractSongsFromItems(allItems);
+  if (continuation && parsed.length < 40) {
     try {
       const nextData = await ytmFetch('search', { continuation });
       const contItems = nextData?.continuationContents?.musicShelfContinuation?.contents || [];
-      const more = extractSongsFromItems(contItems, false).map((s: any) =>
-        videoIds.has(s.id) ? { ...s, isVideo: true } : s
-      );
+      const more = extractSongsFromItems(contItems);
+      const seen = new Set(parsed.map((x: any) => x.id));
       for (const m of more) {
-        if (!seen.has(m.id) && combined.length < 45) {
+        if (!seen.has(m.id) && parsed.length < 45) {
           seen.add(m.id);
-          combined.push(m);
+          parsed.push(m);
         }
       }
     } catch {}
   }
 
-  return combined.slice(0, 45);
+  return parsed.slice(0, 45);
 }
 
 async function handlePlaylistBrowse(browseId: string) {
@@ -532,38 +460,54 @@ async function handleArtistAlbumsBrowse(browseId: string, params: string) {
   return albums;
 }
 
-async function handleVideoMatch(title: string, artist: string): Promise<string | null> {
+async function handleDownloadAudio(title: string, artist: string): Promise<Response> {
   const cleanTitle = title
     .replace(/\([^)]*(slowed|reverb|tiktok|loop|1 hour|official|video|audio|lyrics|bass boosted)[^)]*\)/gi, '')
     .replace(/\[[^\]]*\]/g, '')
     .trim();
   const query = `${cleanTitle || title} ${artist}`.trim();
-  if (!query) return null;
+  if (!query) return jsonResponse({ error: 'Missing track metadata' }, 400, 0);
 
-  const videosParam = decodeURIComponent('EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D');
-  const data = await ytmFetch('search', { query, params: videosParam });
-  const shelves = findShelves(data);
-  const items: any[] = [];
-  for (const s of shelves) {
-    if (Array.isArray(s.contents)) items.push(...s.contents);
+  const searchRes = await fetch(
+    `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&q=${encodeURIComponent(query)}`
+  );
+  if (!searchRes.ok) return jsonResponse({ error: 'Upstream search failed' }, 502, 0);
+  const searchJson: any = await searchRes.json();
+  const results = Array.isArray(searchJson?.results) ? searchJson.results : [];
+  const best = results.find((r: any) => r?.encrypted_media_url);
+  if (!best?.encrypted_media_url) {
+    return jsonResponse({ error: 'Offline download unavailable for this track' }, 404, 0);
   }
-  const videos = extractSongsFromItems(items, true);
-  if (videos.length === 0) return null;
 
-  const titleTokens = (cleanTitle || title)
-    .toLowerCase()
-    .split(/[^a-z0-9\u00c0-\u024f]+/i)
-    .filter((w) => w.length >= 2);
+  const authRes = await fetch(
+    `https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=${encodeURIComponent(
+      best.encrypted_media_url
+    )}&bitrate=160&api_version=4&_format=json&ctx=web6dot0&_marker=0`
+  );
+  const authJson: any = await authRes.json();
+  const rawAuthUrl = authJson?.auth_url;
+  if (!rawAuthUrl) {
+    return jsonResponse({ error: 'Failed to resolve audio stream' }, 502, 0);
+  }
 
-  if (titleTokens.length === 0) return videos[0].id;
+  const cleanUrl = rawAuthUrl
+    .split('?')[0]
+    .replace('https://web.saavncdn.com/', 'https://aac.saavncdn.com/');
 
-  const matched = videos.find((v: any) => {
-    const cand = `${v.title} ${v.artist}`.toLowerCase();
-    const hits = titleTokens.filter((w) => cand.includes(w));
-    return hits.length >= Math.min(2, titleTokens.length);
+  const audioRes = await fetch(cleanUrl);
+  if (!audioRes.ok || !audioRes.body) {
+    return jsonResponse({ error: `Audio CDN HTTP ${audioRes.status}` }, 502, 0);
+  }
+
+  const headers = new Headers({
+    'Content-Type': audioRes.headers.get('content-type') || 'audio/mp4',
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'public, max-age=86400',
   });
+  const len = audioRes.headers.get('content-length');
+  if (len) headers.set('Content-Length', len);
 
-  return matched ? matched.id : null;
+  return new Response(audioRes.body, { status: 200, headers });
 }
 
 export default {
@@ -613,11 +557,10 @@ export default {
         return jsonResponse({ albums }, 200, 900);
       }
 
-      if (action === 'video_match') {
+      if (action === 'download_audio') {
         const title = (url.searchParams.get('title') || '').trim();
         const artist = (url.searchParams.get('artist') || '').trim();
-        const videoId = await handleVideoMatch(title, artist);
-        return jsonResponse({ videoId }, 200, 1800);
+        return handleDownloadAudio(title, artist);
       }
 
       if (action === 'feed') {

@@ -1137,6 +1137,59 @@
   width: 100%;
 }
 
+.sh-inner-download-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  outline: none !important;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sh-inner-download-btn.downloaded {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.sh-dl-ring-wrap {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sh-dl-ring-svg {
+  width: 34px;
+  height: 34px;
+  transform: rotate(-90deg);
+}
+
+.sh-dl-ring-bg {
+  stroke: rgba(255, 255, 255, 0.2);
+}
+
+.sh-dl-ring-fg {
+  stroke: #ffffff;
+  transition: stroke-dashoffset 0.15s linear;
+}
+
+.sh-dl-ring-pct {
+  position: absolute;
+  font-size: 9px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1;
+}
+
 .sh-inner-artwork-container {
   position: relative;
   width: 100%;

@@ -1,5 +1,5 @@
 // Shinzi Service Worker
-const CACHE_NAME = 'shinzi-v3';
+const CACHE_NAME = 'shinzi-v4';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -15,11 +15,30 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Basic network-first strategy for navigation and assets
+// Network-first with automatic app-shell & static asset caching for offline mode
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = new URL(event.request.url);
+  if (reqUrl.origin !== self.location.origin || reqUrl.pathname.startsWith('/api/')) return;
+
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(event.request)
+      .then((res) => {
+        if (res && res.status === 200) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === 'navigate') {
+          const indexCached = await caches.match('/index.html');
+          if (indexCached) return indexCached;
+        }
+        return Response.error();
+      })
   );
 });
 

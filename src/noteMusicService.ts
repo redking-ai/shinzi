@@ -8,7 +8,6 @@ export interface MusicSearchResult {
   thumbnail: string;
   duration: string;
   durationSeconds?: number;
-  isVideo?: boolean;
 }
 
 export interface MusicPlaylistResult {
@@ -210,21 +209,6 @@ export async function searchMusic(query: string): Promise<MusicSearchResult[]> {
   return [];
 }
 
-export async function searchMusicVideos(query: string): Promise<MusicSearchResult[]> {
-  const trimmed = query.trim();
-  if (!trimmed) return [];
-  try {
-    const res = await fetch(
-      getAbsoluteApiUrl(`/api/music?action=search&type=videos&q=${encodeURIComponent(trimmed)}`)
-    );
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data?.results)) return data.results;
-    }
-  } catch {}
-  return [];
-}
-
 export async function searchMusicPlaylists(query: string): Promise<MusicPlaylistResult[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
@@ -305,17 +289,9 @@ export async function fetchArtistAllAlbums(
   return [];
 }
 
-export async function findMatchingVideoId(title: string, artist: string): Promise<string | null> {
-  if (!title) return null;
-  try {
-    const qs = new URLSearchParams({ action: 'video_match', title, artist });
-    const res = await fetch(getAbsoluteApiUrl(`/api/music?${qs.toString()}`));
-    if (res.ok) {
-      const data = await res.json();
-      return data?.videoId || null;
-    }
-  } catch {}
-  return null;
+export function getDownloadAudioUrl(title: string, artist: string): string {
+  const qs = new URLSearchParams({ action: 'download_audio', title, artist });
+  return getAbsoluteApiUrl(`/api/music?${qs.toString()}`);
 }
 
 export async function fetchMusicFeed(): Promise<MusicPlaylistResult[]> {

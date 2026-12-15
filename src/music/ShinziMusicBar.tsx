@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Play, Pause, Heart, Music } from 'lucide-react';
 import { shinziMusicService, MusicPlayerState } from './shinziMusicService';
 import './ShinziMusicBar.css';
@@ -9,22 +9,11 @@ interface ShinziMusicBarProps {
 
 export const ShinziMusicBar: React.FC<ShinziMusicBarProps> = ({ onOpenMusic }) => {
   const [state, setState] = useState<MusicPlayerState>(() => shinziMusicService.getState());
-  const miniVideoRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const unsub = shinziMusicService.subscribe(setState);
     return () => { unsub(); };
   }, []);
-
-  // Dock live video into global bottom bar thumbnail when minimized in Video mode
-  useEffect(() => {
-    const modalOpen = Boolean(document.querySelector('.sh-music-backdrop'));
-    if (!modalOpen && !state.isExpanded && state.isVideoMode && state.currentTrack && miniVideoRef.current) {
-      shinziMusicService.dockVideo(miniVideoRef.current);
-    } else if (!modalOpen) {
-      shinziMusicService.dockVideo(null);
-    }
-  }, [state.isExpanded, state.isVideoMode, state.currentTrack?.id]);
 
   if (!state.currentTrack) return null;
 
@@ -44,25 +33,13 @@ export const ShinziMusicBar: React.FC<ShinziMusicBarProps> = ({ onOpenMusic }) =
       </div>
 
       <div className="shm-mini-content">
-        <div className="shm-mini-thumb-wrap" style={{ position: 'relative' }}>
+        <div className="shm-mini-thumb-wrap">
           {state.currentTrack.thumbnail ? (
             <img src={state.currentTrack.thumbnail} alt="" className="shm-mini-thumb" />
           ) : (
             <div className="shm-mini-thumb shm-mini-thumb-fallback">
               <Music size={16} />
             </div>
-          )}
-          {state.isVideoMode && (
-            <div
-              ref={miniVideoRef}
-              style={{
-                position: 'absolute',
-                inset: 0,
-                overflow: 'hidden',
-                borderRadius: 'inherit',
-                pointerEvents: 'none',
-              }}
-            />
           )}
         </div>
 

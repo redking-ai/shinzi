@@ -306,18 +306,8 @@ export const AppErrorManager: React.FC<{ currentUid: string | null; children?: R
     return () => unsubscribe();
   }, [currentUid]);
 
-  // Priority 1: Internet Connection Timeout (Error 254)
-  if (isOffline) {
-    return (
-      <InternetErrorScreen
-        onRetry={() => {
-          setIsOffline(false);
-        }}
-      />
-    );
-  }
-
-  // Priority 2: Same Account in Different Devices (Error 589)
+  // Priority 1: Same Account in Different Devices (Error 589)
+  // (Internet timeout screen removed so cached Chat & Offline Downloads Music work offline!)
   if (hasMultiDeviceConflict && currentUid) {
     return (
       <MultiDeviceErrorScreen
@@ -329,7 +319,33 @@ export const AppErrorManager: React.FC<{ currentUid: string | null; children?: R
     );
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {isOffline && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 99990,
+            background: '#181818',
+            color: '#ffffff',
+            border: '1px solid rgba(255,255,255,0.18)',
+            borderTop: 'none',
+            borderRadius: '0 0 10px 10px',
+            padding: '3px 12px',
+            fontSize: 11,
+            fontWeight: 700,
+            pointerEvents: 'none',
+          }}
+        >
+          Offline Mode • Cached &amp; Downloads Only
+        </div>
+      )}
+      {children}
+    </>
+  );
 };
 
 // ---------------------------------------------------------------------
