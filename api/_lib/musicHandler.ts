@@ -460,54 +460,102 @@ async function handleArtistAlbumsBrowse(browseId: string, params: string) {
   return albums;
 }
 
+async function searchJioSaavnBest(q: string) {
+  if (!q) return null;
+  try {
+    const res = await fetch(
+      `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&q=${encodeURIComponent(q)}`
+    );
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const results = Array.isArray(json?.results) ? json.results : [];
+    return results.find((r: any) => r?.encrypted_media_url) || null;
+  } catch {
+    return null;
+  }
+}
+
 async function handleDownloadAudio(title: string, artist: string): Promise<Response> {
   const cleanTitle = title
     .replace(/\([^)]*(slowed|reverb|tiktok|loop|1 hour|official|video|audio|lyrics|bass boosted)[^)]*\)/gi, '')
     .replace(/\[[^\]]*\]/g, '')
     .trim();
-  const query = `${cleanTitle || title} ${artist}`.trim();
-  if (!query) return jsonResponse({ error: 'Missing track metadata' }, 400, 0);
 
-  const searchRes = await fetch(
-    `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&q=${encodeURIComponent(query)}`
+  // 1. Try JioSaavn with multiple queries (full title+artist -> raw title -> cleaned title)
+  const queries = Array.from(
+    new Set(
+      [
+        `${cleanTitle || title} ${artist}`.trim(),
+        title.trim(),
+        cleanTitle,
+      ].filter(Boolean)
+    )
   );
-  if (!searchRes.ok) return jsonResponse({ error: 'Upstream search failed' }, 502, 0);
-  const searchJson: any = await searchRes.json();
-  const results = Array.isArray(searchJson?.results) ? searchJson.results : [];
-  const best = results.find((r: any) => r?.encrypted_media_url);
-  if (!best?.encrypted_media_url) {
-    return jsonResponse({ error: 'Offline download unavailable for this track' }, 404, 0);
+
+  let best: any = null;
+  for (const q of queries) {
+    best = await searchJioSaavnBest(q);
+    if (best) break;
   }
 
-  const authRes = await fetch(
-    `https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=${encodeURIComponent(
-      best.encrypted_media_url
-    )}&bitrate=160&api_version=4&_format=json&ctx=web6dot0&_marker=0`
-  );
-  const authJson: any = await authRes.json();
-  const rawAuthUrl = authJson?.auth_url;
-  if (!rawAuthUrl) {
-    return jsonResponse({ error: 'Failed to resolve audio stream' }, 502, 0);
+  if (best?.encrypted_media_url) {
+    const authRes = await fetch(
+      `https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=${encodeURIComponent(
+        best.encrypted_media_url
+      )}&bitrate=160&api_version=4&_format=json&ctx=web6dot0&_marker=0`
+    );
+    const authJson: any = await authRes.json();
+    const rawAuthUrl = authJson?.auth_url;
+    if (rawAuthUrl) {
+      const cleanUrl = rawAuthUrl
+        .split('?')[0]
+        .replace('https://web.saavncdn.com/', 'https://aac.saavncdn.com/');
+
+      const audioRes = await fetch(cleanUrl);
+      if (audioRes.ok && audioRes.body) {
+        const headers = new Headers({
+          'Content-Type': audioRes.headers.get('content-type') || 'audio/mp4',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'public, max-age=86400',
+        });
+        const len = audioRes.headers.get('content-length');
+        if (len) headers.set('Content-Length', len);
+        return new Response(audioRes.body, { status: 200, headers });
+      }
+    }
   }
 
-  const cleanUrl = rawAuthUrl
-    .split('?')[0]
-    .replace('https://web.saavncdn.com/', 'https://aac.saavncdn.com/');
+  // 2. Fallback: Audius (for indie / phonk / unofficial remixes not on JioSaavn)
+  try {
+    const audRes = await fetch(
+      `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(
+        cleanTitle || title
+      )}&app_name=ShinziMusic`
+    );
+    if (audRes.ok) {
+      const audJson: any = await audRes.json();
+      const track = Array.isArray(audJson?.data) ? audJson.data[0] : null;
+      if (track?.id) {
+        const streamRes = await fetch(
+          `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(
+            track.id
+          )}/stream?app_name=ShinziMusic`
+        );
+        if (streamRes.ok && streamRes.body) {
+          const headers = new Headers({
+            'Content-Type': streamRes.headers.get('content-type') || 'audio/mpeg',
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'public, max-age=86400',
+          });
+          const len = streamRes.headers.get('content-length');
+          if (len) headers.set('Content-Length', len);
+          return new Response(streamRes.body, { status: 200, headers });
+        }
+      }
+    }
+  } catch {}
 
-  const audioRes = await fetch(cleanUrl);
-  if (!audioRes.ok || !audioRes.body) {
-    return jsonResponse({ error: `Audio CDN HTTP ${audioRes.status}` }, 502, 0);
-  }
-
-  const headers = new Headers({
-    'Content-Type': audioRes.headers.get('content-type') || 'audio/mp4',
-    'Access-Control-Allow-Origin': '*',
-    'Cache-Control': 'public, max-age=86400',
-  });
-  const len = audioRes.headers.get('content-length');
-  if (len) headers.set('Content-Length', len);
-
-  return new Response(audioRes.body, { status: 200, headers });
+  return jsonResponse({ error: 'Offline download unavailable for this track' }, 404, 0);
 }
 
 export default {

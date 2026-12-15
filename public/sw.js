@@ -1,9 +1,26 @@
-// Shinzi Service Worker
-const CACHE_NAME = 'shinzi-v5';
+// Shinzi Service Worker (Offline App Shell + Push Notifications)
+const CACHE_NAME = 'shinzi-v6';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/index.html', '/manifest.json', '/icon-192.png'])).catch(() => {})
+    (async () => {
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.addAll(['/', '/index.html', '/manifest.json', '/icon-192.png']);
+        // Parse index.html to pre-cache all Vite hashed JS/CSS bundles immediately!
+        const res = await fetch('/index.html', { cache: 'no-store' });
+        if (res.ok) {
+          const html = await res.text();
+          const assetMatches = html.match(/(?:src|href)=["'](\/assets\/[^"']+)["']/g) || [];
+          const assetUrls = assetMatches
+            .map((m) => m.replace(/^(?:src|href)=["']/, '').replace(/["']$/, ''))
+            .filter(Boolean);
+          if (assetUrls.length > 0) {
+            await cache.addAll(Array.from(new Set(assetUrls)));
+          }
+        }
+      } catch {}
+    })()
   );
   self.skipWaiting();
 });
@@ -34,7 +51,7 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(async () => {
-        const cached = await caches.match(event.request);
+        const cached = await caches.match(event.request, { ignoreSearch: true });
         if (cached) return cached;
         if (event.request.mode === 'navigate') {
           const rootCached = (await caches.match('/')) || (await caches.match('/index.html'));
@@ -121,10 +138,7 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if (client.url.includes(self.location.origin) && 'focus' in client) {
-          if ('navigate' in client && urlToOpen !== '/') {
-            client.navigate(urlToOpen);
-          }
+        if ('focus' in client) {
           return client.focus();
         }
       }
