@@ -39,6 +39,7 @@ public class MainActivity extends BridgeActivity {
     private static final int PERMISSION_REQUEST_NOTIFICATIONS = 101;
     private static final int PERMISSION_REQUEST_AUDIO = 102;
     private volatile boolean isShowingOfflineError = false;
+    private volatile boolean retriedCacheOnly = false;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -122,8 +123,14 @@ public class MainActivity extends BridgeActivity {
 
                     @Override
                     public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                        if (request != null && request.isForMainFrame()) {
-                            showOfflineError(view);
+                        if (request != null && request.isForMainFrame() && !retriedCacheOnly) {
+                            retriedCacheOnly = true;
+                            runOnUiThread(() -> {
+                                try {
+                                    view.getSettings().setCacheMode(WebSettings.LOAD_CACHE_ONLY);
+                                    view.loadUrl("https://www.shinzi.online");
+                                } catch (Exception ignored) {}
+                            });
                             return;
                         }
                         super.onReceivedError(view, request, error);
@@ -131,7 +138,7 @@ public class MainActivity extends BridgeActivity {
 
                     @Override
                     public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                        showOfflineError(view);
+                        super.onReceivedError(view, errorCode, description, failingUrl);
                     }
 
                     @Override
@@ -139,6 +146,7 @@ public class MainActivity extends BridgeActivity {
                         super.onPageFinished(view, url);
                         if (url != null && (url.startsWith("https://shinzi.online") || url.startsWith("https://www.shinzi.online"))) {
                             isShowingOfflineError = false;
+                            retriedCacheOnly = false;
                             restoreAuthSessionIfPresent(view, MainActivity.this);
                         }
                     }
