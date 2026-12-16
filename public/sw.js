@@ -1,5 +1,5 @@
 // Shinzi Service Worker (Offline App Shell + Push Notifications)
-const CACHE_NAME = 'shinzi-v6';
+const CACHE_NAME = 'shinzi-v7';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -35,30 +35,40 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network-first with automatic app-shell & static asset caching for offline mode
+// Network-first with 2.5s timeout (prevents 0MB fake-data hang) + offline cache fallback
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const reqUrl = new URL(event.request.url);
   if (reqUrl.origin !== self.location.origin || reqUrl.pathname.startsWith('/api/')) return;
 
+  const isJsOrCss = reqUrl.pathname.endsWith('.js') || reqUrl.pathname.endsWith('.css');
+
   event.respondWith(
-    fetch(event.request)
-      .then((res) => {
-        if (res && res.status === 200) {
+    (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      try {
+        const res = await fetch(event.request, { signal: controller.signal });
+        clearTimeout(timer);
+        const cType = (res.headers.get('content-type') || '').toLowerCase();
+        // Reject carrier captive-portal HTML when requesting JS/CSS
+        if (res && res.status === 200 && !(isJsOrCss && cType.includes('text/html'))) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
+          return res;
         }
-        return res;
-      })
-      .catch(async () => {
-        const cached = await caches.match(event.request, { ignoreSearch: true });
-        if (cached) return cached;
-        if (event.request.mode === 'navigate') {
-          const rootCached = (await caches.match('/')) || (await caches.match('/index.html'));
-          if (rootCached) return rootCached;
-        }
-        return new Response('', { status: 504, statusText: 'Offline' });
-      })
+      } catch {
+        clearTimeout(timer);
+      }
+
+      const cached = await caches.match(event.request, { ignoreSearch: true });
+      if (cached) return cached;
+      if (event.request.mode === 'navigate') {
+        const rootCached = (await caches.match('/')) || (await caches.match('/index.html'));
+        if (rootCached) return rootCached;
+      }
+      return new Response('', { status: 504, statusText: 'Offline' });
+    })()
   );
 });
 

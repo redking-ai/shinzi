@@ -443,9 +443,14 @@ const [profileExists, setProfileExists] =
   }, []);
 
   useEffect(() => {
+    const authTimeout = setTimeout(() => {
+      setAuthLoading(false);
+    }, 2500);
+
     const unsubscribe = onAuthStateChanged(
       auth,
       (firebaseUser) => {
+        clearTimeout(authTimeout);
         setUser(firebaseUser);
         setAuthLoading(false);
 
@@ -475,7 +480,10 @@ const [profileExists, setProfileExists] =
       }
     );
 
-    return unsubscribe;
+    return () => {
+      clearTimeout(authTimeout);
+      unsubscribe();
+    };
   }, []);
 
 // Does this signed-in user already have a profile document?

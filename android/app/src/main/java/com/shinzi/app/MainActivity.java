@@ -68,22 +68,23 @@ public class MainActivity extends BridgeActivity {
                 settings.setDatabaseEnabled(true);
                 settings.setJavaScriptEnabled(true);
                 settings.setMediaPlaybackRequiresUserGesture(false);
+                boolean initOnlineNow = false;
                 try {
                     ConnectivityManager initCm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-                    boolean onlineNow = false;
                     if (initCm != null) {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                             Network active = initCm.getActiveNetwork();
                             android.net.NetworkCapabilities caps = active != null ? initCm.getNetworkCapabilities(active) : null;
-                            onlineNow = caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                            initOnlineNow = caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
                         } else if (initCm.getActiveNetworkInfo() != null) {
-                            onlineNow = initCm.getActiveNetworkInfo().isConnected();
+                            initOnlineNow = initCm.getActiveNetworkInfo().isConnected();
                         }
                     }
-                    settings.setCacheMode(onlineNow ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                    settings.setCacheMode(initOnlineNow ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
                 } catch (Exception ignored) {
                     settings.setCacheMode(WebSettings.LOAD_DEFAULT);
                 }
+                final boolean startOffline = !initOnlineNow;
                 CookieManager cookieManager = CookieManager.getInstance();
                 cookieManager.setAcceptCookie(true);
                 cookieManager.setAcceptThirdPartyCookies(webView, true);
@@ -151,6 +152,15 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
                 });
+
+                if (startOffline) {
+                    webView.post(() -> {
+                        try {
+                            webView.getSettings().setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                            webView.loadUrl("https://www.shinzi.online");
+                        } catch (Exception ignored) {}
+                    });
+                }
 
                 // Auto-reconnect when internet becomes available
                 try {
