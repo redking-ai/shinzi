@@ -6,13 +6,13 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 100060;
-  width: 38px;
+  width: 42px;
   height: 26px;
   border-radius: 999px;
-  background: rgba(20, 20, 24, 0.78);
+  background: rgba(255, 255, 255, 0.16);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.36);
   color: #ffffff;
   display: flex;
   align-items: center;

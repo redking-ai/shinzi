@@ -118,9 +118,12 @@ export default function HubSwitcherPill({
         aria-label="Switch screen"
         onPointerDown={(e) => {
           e.preventDefault();
+          try {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+          } catch {}
           didDragRef.current = false;
           downPosRef.current = { x: e.clientX, y: e.clientY };
-          setOpen((prev) => !prev || true);
+          setOpen(true);
           setHoveredId(null);
         }}
       >
