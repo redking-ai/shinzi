@@ -1,5 +1,4 @@
-// Shinzi Music Service - Full player engine with Queue, Shuffle, Playlists, History, Offline Downloads, and Native Android Background Service
-import { isTrackDownloaded, getOfflineAudioBlob } from './offlineMusicStore';
+// Shinzi Music Service - Full player engine with Queue, Shuffle, Playlists, History, and Native Android Background Service
 
 export interface MusicTrack {
   id: string; // YouTube video ID
@@ -87,9 +86,6 @@ class ShinziMusicService {
   private userPaused = false;
   private isSeeking = false;
   private seekGuardTimer: any = null;
-  private offlineAudio: HTMLAudioElement | null = null;
-  private offlineObjectUrl: string | null = null;
-  private isPlayingOfflineAudio = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -418,7 +414,6 @@ class ShinziMusicService {
             }
           },
           onStateChange: (event: any) => {
-            if (this.isPlayingOfflineAudio) return;
             const YT = (window as any).YT;
             if (!YT) return;
             if (event.data === YT.PlayerState.PLAYING) {
@@ -452,7 +447,6 @@ class ShinziMusicService {
             }
           },
           onError: (e: any) => {
-            if (this.isPlayingOfflineAudio) return;
             console.warn('Shinzi Music player error:', e);
             this.isBuffering = false;
             this.playNext();
@@ -592,88 +586,8 @@ class ShinziMusicService {
     };
   }
 
-  private stopOfflineAudio() {
-    this.isPlayingOfflineAudio = false;
-    if (this.offlineAudio) {
-      try {
-        this.offlineAudio.pause();
-        this.offlineAudio.removeAttribute('src');
-        this.offlineAudio.load();
-      } catch {}
-    }
-    if (this.offlineObjectUrl) {
-      try {
-        URL.revokeObjectURL(this.offlineObjectUrl);
-      } catch {}
-      this.offlineObjectUrl = null;
-    }
-  }
-
-  private async startOfflinePlayback(track: MusicTrack): Promise<boolean> {
-    const blob = await getOfflineAudioBlob(track.id);
-    if (!blob) return false;
-    this.stopOfflineAudio();
-    this.isPlayingOfflineAudio = true;
-
-    if (!this.offlineAudio) {
-      this.offlineAudio = new Audio();
-      this.offlineAudio.addEventListener('timeupdate', () => {
-        if (!this.isPlayingOfflineAudio || !this.offlineAudio || this.isSeeking) return;
-        this.currentTime = this.offlineAudio.currentTime || 0;
-        if (this.offlineAudio.duration && !isNaN(this.offlineAudio.duration)) {
-          this.duration = this.offlineAudio.duration;
-        }
-        this.isBuffering = false;
-        this.emit();
-      });
-      this.offlineAudio.addEventListener('loadedmetadata', () => {
-        if (!this.isPlayingOfflineAudio || !this.offlineAudio) return;
-        if (this.offlineAudio.duration && !isNaN(this.offlineAudio.duration)) {
-          this.duration = this.offlineAudio.duration;
-        }
-        this.isBuffering = false;
-        this.emit();
-      });
-      this.offlineAudio.addEventListener('ended', () => {
-        if (!this.isPlayingOfflineAudio) return;
-        this.handleTrackEnded();
-      });
-    }
-
-    this.offlineObjectUrl = URL.createObjectURL(blob);
-    this.offlineAudio.src = this.offlineObjectUrl;
-    try {
-      await this.offlineAudio.play();
-      this.isPlaying = true;
-      this.isBuffering = false;
-      this.updateMediaSession(true);
-      this.emit();
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  public notifyUpdated() {
-    this.emit();
-  }
-
   public playTrack(track: MusicTrack, queue?: MusicTrack[], fromHistoryBack = false) {
     if (!track?.id) return;
-
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    const isDownloaded = isTrackDownloaded(track.id);
-
-    if (isOffline && !isDownloaded) {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('shinzi:musicToast', {
-            detail: { message: "You are offline — you can't play music offline" },
-          })
-        );
-      }
-      return;
-    }
 
     if (!fromHistoryBack && this.currentTrack && this.currentTrack.id !== track.id) {
       this.playHistoryStack.push(this.currentTrack);
@@ -704,21 +618,6 @@ class ShinziMusicService {
     this.isSeeking = false;
     this.isBuffering = true;
     this.recordHistory(track);
-
-    if (isDownloaded) {
-      try {
-        this.player?.pauseVideo?.();
-      } catch {}
-      if (this.isNativeAndroid()) {
-        this.getNativePlugin()?.musicPause?.().catch?.(() => {});
-      }
-      this.isPlaying = true;
-      this.emit();
-      void this.startOfflinePlayback(track);
-      return;
-    }
-
-    this.stopOfflineAudio();
 
     if (this.isNativeAndroid()) {
       this.isPlaying = true;
@@ -763,13 +662,6 @@ class ShinziMusicService {
 
   public resume() {
     this.userPaused = false;
-    if (this.isPlayingOfflineAudio && this.offlineAudio) {
-      void this.offlineAudio.play();
-      this.isPlaying = true;
-      this.updateMediaSession(true);
-      this.emit();
-      return;
-    }
     if (this.isNativeAndroid()) {
       this.isPlaying = true;
       this.emit();
@@ -790,13 +682,6 @@ class ShinziMusicService {
 
   public pause() {
     this.userPaused = true;
-    if (this.isPlayingOfflineAudio && this.offlineAudio) {
-      this.offlineAudio.pause();
-      this.isPlaying = false;
-      this.updateMediaSession(false);
-      this.emit();
-      return;
-    }
     if (this.isNativeAndroid()) {
       this.isPlaying = false;
       this.emit();
@@ -877,11 +762,6 @@ class ShinziMusicService {
       this.isSeeking = false;
     }, 1200);
     this.emit();
-
-    if (this.isPlayingOfflineAudio && this.offlineAudio) {
-      this.offlineAudio.currentTime = target;
-      return;
-    }
 
     if (this.isNativeAndroid()) {
       this.getNativePlugin()?.musicSeek?.({ positionSec: target }).catch?.(() => {});

@@ -289,11 +289,6 @@ export async function fetchArtistAllAlbums(
   return [];
 }
 
-export function getDownloadAudioUrl(title: string, artist: string): string {
-  const qs = new URLSearchParams({ action: 'download_audio', title, artist });
-  return getAbsoluteApiUrl(`/api/music?${qs.toString()}`);
-}
-
 export async function fetchMusicFeed(): Promise<MusicPlaylistResult[]> {
   try {
     const res = await fetch(getAbsoluteApiUrl(`/api/music?action=feed`));

@@ -1575,25 +1575,16 @@ export default function Chat({ onNavigate }: ChatProps) {
   const [showGroup, setShowGroup] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
 
-  // Shinzi Music admin gating (modal & bar live globally in App.tsx)
-  const isShinziAdmin = Boolean(
-    profile?.isAdmin ||
-    profile?.role === 'admin' ||
-    profile?.username === 'shinzi' ||
-    profile?.displayName?.toLowerCase() === 'shinzi' ||
-    (typeof window !== 'undefined' && (
-      localStorage.getItem('shinzi_developer_settings_enabled') === 'true' ||
-      localStorage.getItem('shinzi_music_admin') === 'true'
-    ))
-  );
-
-  const handleMusicClick = () => {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('shinzi:openMusic'));
-    }
-  };
-
   const [groupName, setGroupName] = useState('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('shinzi:switcherContext', {
+        detail: { area: 'chat', isMain: screen === 'main' && !selected },
+      })
+    );
+  }, [screen, selected]);
   const [groupDescription, setGroupDescription] = useState('');
   const [groupSelected, setGroupSelected] = useState<Record<string, boolean>>({});
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -6116,19 +6107,6 @@ const handleSearchMessage = async (target: Rec) => {
         <h1>Chats</h1>
 
         <div className="shc-header-actions">
-          {/* Shinzi Music Hub (Admin Only) */}
-          {isShinziAdmin && (
-            <button
-              type="button"
-              className="shc-icon-btn shc-music-hub-btn"
-              onClick={handleMusicClick}
-              aria-label="Shinzi Music"
-              title="Shinzi Music"
-            >
-              <Headphones size={22} />
-            </button>
-          )}
-
           <button
             type="button"
             className="shc-icon-btn"

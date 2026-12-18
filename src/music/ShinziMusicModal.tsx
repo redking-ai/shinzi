@@ -23,7 +23,6 @@ import {
   Trash2,
   ListPlus,
   Headphones,
-  Download,
   ArrowUpLeft,
   ListMusic,
 } from 'lucide-react';
@@ -32,12 +31,6 @@ import {
   MusicTrack,
   MusicPlayerState,
 } from './shinziMusicService';
-import {
-  getDownloadedTracks,
-  isTrackDownloaded,
-  downloadTrackOffline,
-  removeDownloadedTrack,
-} from './offlineMusicStore';
 import {
   searchMusic,
   searchMusicPlaylists,
@@ -65,7 +58,7 @@ type SearchSubTab = 'songs' | 'playlists';
 
 type ViewState =
   | { type: 'tabs' }
-  | { type: 'playlist'; source: 'favorites' | 'downloads' | 'user' | 'external'; id?: string; external?: MusicPlaylistResult }
+  | { type: 'playlist'; source: 'favorites' | 'user' | 'external'; id?: string; external?: MusicPlaylistResult }
   | { type: 'artist'; name: string; artistId?: string }
   | { type: 'artist_songs'; name: string; artistId?: string }
   | { type: 'artist_albums'; name: string; artistId?: string }
@@ -123,17 +116,6 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
   const userScrollResetTimer = useRef<any>(null);
   const swipeStartY = useRef<number>(0);
   const didSwipeRef = useRef<boolean>(false);
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [downloadProgress, setDownloadProgress] = useState<number>(0);
-
-  useEffect(() => {
-    const onMusicToast = (e: any) => {
-      const msg = e?.detail?.message;
-      if (msg) triggerQueueToast(msg);
-    };
-    window.addEventListener('shinzi:musicToast', onMusicToast);
-    return () => window.removeEventListener('shinzi:musicToast', onMusicToast);
-  }, []);
 
   // Swipe-to-queue tracking
   const swipeStartX = useRef<number>(0);
@@ -150,6 +132,15 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
     });
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    const isMain = (activeTab === 'home' || activeTab === 'library') && view.type === 'tabs' && !isInnerExpanded;
+    window.dispatchEvent(
+      new CustomEvent('shinzi:switcherContext', {
+        detail: { area: 'music', isMain },
+      })
+    );
+  }, [activeTab, view.type, isInnerExpanded]);
 
   // Load Home Top 4 Playlists & Followed Artists feed
   useEffect(() => {
@@ -404,31 +395,8 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
     triggerQueueToast(added ? 'Song saved in Liked playlist' : 'Removed song from Liked playlist');
   };
 
-  const handleDownloadTrack = async (track: MusicTrack) => {
-    if (downloadingId === track.id) return;
-    if (isTrackDownloaded(track.id)) {
-      await removeDownloadedTrack(track.id);
-      shinziMusicService.notifyUpdated();
-      triggerQueueToast('Removed song from Downloads library');
-      return;
-    }
-    setDownloadingId(track.id);
-    setDownloadProgress(5);
-    try {
-      await downloadTrackOffline(track, (pct) => setDownloadProgress(pct));
-      shinziMusicService.notifyUpdated();
-      triggerQueueToast('Song saved to Downloads library');
-    } catch (err: any) {
-      triggerQueueToast(err?.message || 'Offline download unavailable for this track');
-    } finally {
-      setDownloadingId(null);
-      setDownloadProgress(0);
-    }
-  };
-
   const playHistory = shinziMusicService.getPlayHistory();
   const upNextList = shinziMusicService.getCombinedUpNext();
-  const downloadedTracks = getDownloadedTracks();
 
   const renderPlaylistCollage = (tracks: MusicTrack[]) => {
     if (!tracks || tracks.length === 0) {
@@ -782,31 +750,16 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
 
     if (view.type === 'playlist') {
       const isFav = view.source === 'favorites';
-      const isDownloads = view.source === 'downloads';
       const userPl = view.source === 'user' ? userPlaylists.find((p) => p.id === view.id) : null;
       const extPl = view.source === 'external' ? loadedPlaylist || view.external : null;
 
-      const title = isFav
-        ? 'Favorite Music'
-        : isDownloads
-        ? 'Downloads'
-        : userPl
-        ? userPl.name
-        : extPl?.title || 'Playlist';
+      const title = isFav ? 'Favorite Music' : userPl ? userPl.name : extPl?.title || 'Playlist';
       const tracks: MusicTrack[] = isFav
         ? favorites
-        : isDownloads
-        ? downloadedTracks
         : userPl
         ? userPl.tracks
         : extPl?.tracks || [];
-      const creatorName = isFav
-        ? 'Your Library'
-        : isDownloads
-        ? 'Offline Storage • App Data'
-        : userPl
-        ? 'Created by you'
-        : extPl?.author || '';
+      const creatorName = isFav ? 'Your Library' : userPl ? 'Created by you' : extPl?.author || '';
       const isExtSaved = extPl ? shinziMusicService.isExternalPlaylistSaved(extPl.id) : false;
 
       return (
@@ -1209,20 +1162,6 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
                       </div>
                     </div>
 
-                    {/* Default Downloads category (offline music in app storage) */}
-                    <div
-                      className="sh-library-row"
-                      onClick={() => setView({ type: 'playlist', source: 'downloads' })}
-                    >
-                      <div className="sh-lib-cover fav">
-                        <Download size={22} color="#ffffff" />
-                      </div>
-                      <div className="sh-lib-info">
-                        <span className="sh-lib-title">Downloads</span>
-                        <span className="sh-lib-sub">Offline playlist • {downloadedTracks.length} songs</span>
-                      </div>
-                    </div>
-
                     {/* User-created playlists */}
                     {userPlaylists.map((pl) => (
                       <div
@@ -1382,52 +1321,7 @@ export default function ShinziMusicModal({ onClose }: ShinziMusicModalProps) {
             </button>
 
             <div style={{ flex: 1 }} />
-
-            {playerState.currentTrack && (
-              <button
-                type="button"
-                className={`sh-inner-download-btn ${
-                  isTrackDownloaded(playerState.currentTrack.id) ? 'downloaded' : ''
-                }`}
-                onClick={() => void handleDownloadTrack(playerState.currentTrack!)}
-                aria-label="Download song for offline playback"
-                title={
-                  isTrackDownloaded(playerState.currentTrack.id)
-                    ? 'Saved in Downloads (tap to remove)'
-                    : 'Download for offline listening'
-                }
-              >
-                {downloadingId === playerState.currentTrack.id ? (
-                  <div className="sh-dl-ring-wrap">
-                    <svg className="sh-dl-ring-svg" viewBox="0 0 36 36">
-                      <circle
-                        className="sh-dl-ring-bg"
-                        cx="18"
-                        cy="18"
-                        r="15"
-                        fill="none"
-                        strokeWidth="2.8"
-                      />
-                      <circle
-                        className="sh-dl-ring-fg"
-                        cx="18"
-                        cy="18"
-                        r="15"
-                        fill="none"
-                        strokeWidth="2.8"
-                        strokeDasharray="94.2"
-                        strokeDashoffset={94.2 - (94.2 * downloadProgress) / 100}
-                      />
-                    </svg>
-                    <span className="sh-dl-ring-pct">{downloadProgress}%</span>
-                  </div>
-                ) : isTrackDownloaded(playerState.currentTrack.id) ? (
-                  <Check size={20} color="#ffffff" />
-                ) : (
-                  <Download size={22} color="#ffffff" />
-                )}
-              </button>
-            )}
+            <div style={{ width: 28 }} />
           </div>
 
           {playerState.currentTrack && (

@@ -46,6 +46,9 @@ import { setActiveUserForTextStyles } from './textStyleService';
 import ShinziMusicModal from './music/ShinziMusicModal';
 import { ShinziMusicBar } from './music/ShinziMusicBar';
 import AppRequiredModal, { isAppOrDesktop } from './music/AppRequiredModal';
+import HubHome, { HubDestination } from './HubHome';
+import WeatherScreen from './WeatherScreen';
+import HubSwitcherPill from './components/HubSwitcherPill';
 
 import logo from './assets/hero.png';
 
@@ -70,6 +73,16 @@ export default function App() {
   const [platformSuccessModal, setPlatformSuccessModal] = useState<string | null>(null);
   const [showShinziMusic, setShowShinziMusic] = useState(false);
   const [showAppRequired, setShowAppRequired] = useState(false);
+  const [hubPage, setHubPage] = useState<HubDestination>(() => {
+    if (typeof window !== 'undefined' && window.location.search.includes('user=')) {
+      return 'chat';
+    }
+    return 'home';
+  });
+  const [hubToast, setHubToast] = useState<string | null>(null);
+  const [chatIsMain, setChatIsMain] = useState(true);
+  const [serversIsMain, setServersIsMain] = useState(true);
+  const [musicIsMain, setMusicIsMain] = useState(true);
 
   const handleOpenMusic = () => {
     if (isAppOrDesktop()) {
@@ -79,11 +92,38 @@ export default function App() {
     }
   };
 
+  const handleHubNavigate = (dest: HubDestination) => {
+    if (dest === 'search') {
+      setHubToast('Search tool coming soon');
+      setTimeout(() => setHubToast(null), 1800);
+      return;
+    }
+    if (dest === 'music') {
+      handleOpenMusic();
+      return;
+    }
+    setShowShinziMusic(false);
+    setHubPage(dest);
+    if (currentPath === '/servers') {
+      navigateTo('/chat');
+    }
+  };
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onOpenMusicEvent = () => handleOpenMusic();
+    const onSwitcherContext = (e: any) => {
+      const { area, isMain } = e?.detail || {};
+      if (area === 'chat') setChatIsMain(Boolean(isMain));
+      if (area === 'servers') setServersIsMain(Boolean(isMain));
+      if (area === 'music') setMusicIsMain(Boolean(isMain));
+    };
     window.addEventListener('shinzi:openMusic', onOpenMusicEvent);
-    return () => window.removeEventListener('shinzi:openMusic', onOpenMusicEvent);
+    window.addEventListener('shinzi:switcherContext', onSwitcherContext);
+    return () => {
+      window.removeEventListener('shinzi:openMusic', onOpenMusicEvent);
+      window.removeEventListener('shinzi:switcherContext', onSwitcherContext);
+    };
   }, []);
 
   // Global OAuth callback handler (Spotify ?code=, YouTube & Facebook #access_token=)
@@ -738,7 +778,22 @@ useEffect(() => {
         return <Profile />;
       }
 
-      // Auto-navigate to chat for logged-in users visiting root / other screens
+      if (hubPage === 'home') {
+        const cachedProf = getCachedProfile(user.uid);
+        const userName =
+          cachedProf?.displayName ||
+          cachedProf?.username ||
+          user.displayName ||
+          user.email?.split('@')[0] ||
+          'user';
+        return <HubHome userName={userName} onNavigate={handleHubNavigate} />;
+      }
+
+      if (hubPage === 'weather') {
+        return <WeatherScreen />;
+      }
+
+      // Chat main screen
       return (
         <ErrorBoundary name="ChatScreen">
           <Chat />
@@ -883,16 +938,71 @@ useEffect(() => {
     );
   };
 
+  const isDeepSubRoute =
+    currentPath === '/profile' ||
+    currentPath === '/settings' ||
+    currentPath === '/terms' ||
+    currentPath === '/privacy' ||
+    currentPath === '/call' ||
+    currentPath.startsWith('/invite');
+
+  const activeSwitcherPage: HubDestination = showShinziMusic
+    ? 'music'
+    : hubPage === 'weather'
+    ? 'weather'
+    : 'chat';
+
+  const switcherVisible = Boolean(
+    user &&
+      !signupBusy &&
+      profileExists &&
+      !isDeepSubRoute &&
+      (showShinziMusic
+        ? musicIsMain
+        : currentPath === '/servers'
+        ? serversIsMain
+        : hubPage === 'weather'
+        ? true
+        : hubPage === 'chat'
+        ? chatIsMain
+        : false)
+  );
+
   return (
     <AppErrorManager currentUid={user?.uid || null}>
       <NotificationManager currentUid={user?.uid || null} />
       {renderContent()}
+      <HubSwitcherPill
+        currentPage={activeSwitcherPage}
+        visible={switcherVisible}
+        onSelect={handleHubNavigate}
+      />
       {user && <ShinziMusicBar onOpenMusic={handleOpenMusic} />}
       {showShinziMusic && (
         <ShinziMusicModal onClose={() => setShowShinziMusic(false)} />
       )}
       {showAppRequired && (
         <AppRequiredModal onClose={() => setShowAppRequired(false)} />
+      )}
+      {hubToast && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 28,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 100080,
+            background: '#ffffff',
+            color: '#000000',
+            padding: '9px 16px',
+            borderRadius: 999,
+            fontSize: 13,
+            fontWeight: 700,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+          }}
+        >
+          {hubToast}
+        </div>
       )}
       {platformSuccessModal && (
         <SpotifyConfirmationModal

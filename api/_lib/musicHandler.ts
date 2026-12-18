@@ -460,104 +460,6 @@ async function handleArtistAlbumsBrowse(browseId: string, params: string) {
   return albums;
 }
 
-async function searchJioSaavnBest(q: string) {
-  if (!q) return null;
-  try {
-    const res = await fetch(
-      `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&q=${encodeURIComponent(q)}`
-    );
-    if (!res.ok) return null;
-    const json: any = await res.json();
-    const results = Array.isArray(json?.results) ? json.results : [];
-    return results.find((r: any) => r?.encrypted_media_url) || null;
-  } catch {
-    return null;
-  }
-}
-
-async function handleDownloadAudio(title: string, artist: string): Promise<Response> {
-  const cleanTitle = title
-    .replace(/\([^)]*(slowed|reverb|tiktok|loop|1 hour|official|video|audio|lyrics|bass boosted)[^)]*\)/gi, '')
-    .replace(/\[[^\]]*\]/g, '')
-    .trim();
-
-  // 1. Try JioSaavn with multiple queries (full title+artist -> raw title -> cleaned title)
-  const queries = Array.from(
-    new Set(
-      [
-        `${cleanTitle || title} ${artist}`.trim(),
-        title.trim(),
-        cleanTitle,
-      ].filter(Boolean)
-    )
-  );
-
-  let best: any = null;
-  for (const q of queries) {
-    best = await searchJioSaavnBest(q);
-    if (best) break;
-  }
-
-  if (best?.encrypted_media_url) {
-    const authRes = await fetch(
-      `https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=${encodeURIComponent(
-        best.encrypted_media_url
-      )}&bitrate=160&api_version=4&_format=json&ctx=web6dot0&_marker=0`
-    );
-    const authJson: any = await authRes.json();
-    const rawAuthUrl = authJson?.auth_url;
-    if (rawAuthUrl) {
-      const cleanUrl = rawAuthUrl
-        .split('?')[0]
-        .replace('https://web.saavncdn.com/', 'https://aac.saavncdn.com/');
-
-      const audioRes = await fetch(cleanUrl);
-      if (audioRes.ok && audioRes.body) {
-        const headers = new Headers({
-          'Content-Type': audioRes.headers.get('content-type') || 'audio/mp4',
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'public, max-age=86400',
-        });
-        const len = audioRes.headers.get('content-length');
-        if (len) headers.set('Content-Length', len);
-        return new Response(audioRes.body, { status: 200, headers });
-      }
-    }
-  }
-
-  // 2. Fallback: Audius (for indie / phonk / unofficial remixes not on JioSaavn)
-  try {
-    const audRes = await fetch(
-      `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(
-        cleanTitle || title
-      )}&app_name=ShinziMusic`
-    );
-    if (audRes.ok) {
-      const audJson: any = await audRes.json();
-      const track = Array.isArray(audJson?.data) ? audJson.data[0] : null;
-      if (track?.id) {
-        const streamRes = await fetch(
-          `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(
-            track.id
-          )}/stream?app_name=ShinziMusic`
-        );
-        if (streamRes.ok && streamRes.body) {
-          const headers = new Headers({
-            'Content-Type': streamRes.headers.get('content-type') || 'audio/mpeg',
-            'Access-Control-Allow-Origin': '*',
-            'Cache-Control': 'public, max-age=86400',
-          });
-          const len = streamRes.headers.get('content-length');
-          if (len) headers.set('Content-Length', len);
-          return new Response(streamRes.body, { status: 200, headers });
-        }
-      }
-    }
-  } catch {}
-
-  return jsonResponse({ error: 'Offline download unavailable for this track' }, 404, 0);
-}
-
 export default {
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -603,12 +505,6 @@ export default {
         const params = (url.searchParams.get('params') || '').trim();
         const albums = await handleArtistAlbumsBrowse(browseId, params);
         return jsonResponse({ albums }, 200, 900);
-      }
-
-      if (action === 'download_audio') {
-        const title = (url.searchParams.get('title') || '').trim();
-        const artist = (url.searchParams.get('artist') || '').trim();
-        return handleDownloadAudio(title, artist);
       }
 
       if (action === 'feed') {

@@ -7,6 +7,9 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -15,6 +18,8 @@ import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -1414,5 +1419,99 @@ public class ShinziNotificationPlugin extends Plugin {
         canvas.drawText(letter, size / 2f, y, textPaint);
 
         return bitmap;
+    }
+
+    @PluginMethod
+    public void getInstalledApps(PluginCall call) {
+        new Thread(() -> {
+            try {
+                Context ctx = getContext();
+                if (ctx == null) {
+                    call.resolve(new JSObject().put("apps", new com.getcapacitor.JSArray()));
+                    return;
+                }
+                PackageManager pm = ctx.getPackageManager();
+                Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+                mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+                java.util.List<ResolveInfo> resolveList = pm.queryIntentActivities(mainIntent, 0);
+
+                java.util.Map<String, JSObject> appMap = new java.util.LinkedHashMap<>();
+                String selfPkg = ctx.getPackageName();
+
+                for (ResolveInfo ri : resolveList) {
+                    if (ri.activityInfo == null || ri.activityInfo.applicationInfo == null) continue;
+                    ApplicationInfo ai = ri.activityInfo.applicationInfo;
+                    String pkg = ai.packageName;
+                    if (pkg == null || pkg.equals(selfPkg) || appMap.containsKey(pkg)) continue;
+
+                    CharSequence labelCs = ri.loadLabel(pm);
+                    String name = labelCs != null ? labelCs.toString().trim() : pkg;
+                    boolean isGame = (ai.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && ai.category == ApplicationInfo.CATEGORY_GAME) {
+                        isGame = true;
+                    }
+
+                    String iconDataUrl = "";
+                    try {
+                        Drawable d = ri.loadIcon(pm);
+                        if (d != null) {
+                            int sz = 72;
+                            Bitmap bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
+                            Canvas c = new Canvas(bmp);
+                            d.setBounds(0, 0, sz, sz);
+                            d.draw(c);
+                            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                            bmp.compress(Bitmap.CompressFormat.PNG, 85, baos);
+                            String b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP);
+                            iconDataUrl = "data:image/png;base64," + b64;
+                            bmp.recycle();
+                        }
+                    } catch (Throwable ignored) {}
+
+                    JSObject obj = new JSObject();
+                    obj.put("packageName", pkg);
+                    obj.put("name", name);
+                    obj.put("isGame", isGame);
+                    obj.put("icon", iconDataUrl);
+                    appMap.put(pkg, obj);
+                }
+
+                java.util.List<JSObject> sorted = new java.util.ArrayList<>(appMap.values());
+                java.util.Collections.sort(sorted, (a, b) -> {
+                    String na = a.getString("name", "");
+                    String nb = b.getString("name", "");
+                    return na.compareToIgnoreCase(nb);
+                });
+
+                com.getcapacitor.JSArray arr = new com.getcapacitor.JSArray();
+                for (JSObject o : sorted) arr.put(o);
+                call.resolve(new JSObject().put("apps", arr));
+            } catch (Throwable e) {
+                call.reject("Failed to query apps: " + e.getMessage());
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void launchApp(PluginCall call) {
+        String pkg = call.getString("packageName", "");
+        if (pkg == null || pkg.isEmpty()) {
+            call.reject("Missing packageName");
+            return;
+        }
+        try {
+            Context ctx = getContext();
+            PackageManager pm = ctx.getPackageManager();
+            Intent launchIntent = pm.getLaunchIntentForPackage(pkg);
+            if (launchIntent == null) {
+                call.reject("App cannot be launched");
+                return;
+            }
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(launchIntent);
+            call.resolve(new JSObject().put("success", true));
+        } catch (Throwable e) {
+            call.reject("Launch failed: " + e.getMessage());
+        }
     }
 }

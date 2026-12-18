@@ -483,6 +483,15 @@ export default function Servers({
   });
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('shinzi:switcherContext', {
+        detail: { area: 'servers', isMain: !activeServer && !selectedChannel },
+      })
+    );
+  }, [activeServer, selectedChannel]);
+
+  useEffect(() => {
     if (activeServer) {
       try {
         sessionStorage.setItem('shinzi_active_server', JSON.stringify(activeServer));

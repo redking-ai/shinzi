@@ -238,7 +238,7 @@ export const AppErrorManager: React.FC<{ currentUid: string | null; children?: R
   currentUid,
   children,
 }) => {
-  const [isOffline, setIsOffline] = useState(() => {
+  const [, setIsOffline] = useState(() => {
     return typeof navigator !== 'undefined' ? !navigator.onLine : false;
   });
   const [hasMultiDeviceConflict, setHasMultiDeviceConflict] = useState(false);
@@ -319,33 +319,7 @@ export const AppErrorManager: React.FC<{ currentUid: string | null; children?: R
     );
   }
 
-  return (
-    <>
-      {isOffline && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 99990,
-            background: '#181818',
-            color: '#ffffff',
-            border: '1px solid rgba(255,255,255,0.18)',
-            borderTop: 'none',
-            borderRadius: '0 0 10px 10px',
-            padding: '3px 12px',
-            fontSize: 11,
-            fontWeight: 700,
-            pointerEvents: 'none',
-          }}
-        >
-          Offline Mode • Cached &amp; Downloads Only
-        </div>
-      )}
-      {children}
-    </>
-  );
+  return <>{children}</>;
 };
 
 // ---------------------------------------------------------------------

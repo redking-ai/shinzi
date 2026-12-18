@@ -1,0 +1,92 @@
+/* Pinterest-style Top-Middle ... Radial Switcher */
+
+.sh-hub-switcher-pill {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 8px) + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100060;
+  width: 38px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(20, 20, 24, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.sh-hub-switcher-pill.open {
+  background: #ffffff;
+  color: #000000;
+  transform: translateX(-50%) scale(1.06);
+}
+
+.sh-hub-radial-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100055;
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  touch-action: none;
+}
+
+.sh-hub-radial-anchor {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 8px) + 19px);
+  left: 50%;
+  width: 0;
+  height: 0;
+}
+
+.sh-hub-radial-item {
+  position: absolute;
+  top: -25px;
+  left: -25px;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: #141416;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.12s ease, color 0.12s ease;
+  outline: none !important;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sh-hub-radial-item.selected {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+  box-shadow: 0 10px 30px rgba(255, 255, 255, 0.28);
+}
+
+.sh-hub-radial-label {
+  position: absolute;
+  top: 152px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 20px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.3px;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
