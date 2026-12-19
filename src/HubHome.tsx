@@ -26,14 +26,7 @@ interface HubHomeProps {
   onNavigate: (dest: HubDestination) => void;
 }
 
-const WALLPAPERS = [
-  '/wallpapers/wp1.jpg',
-  '/wallpapers/wp2.jpg',
-  '/wallpapers/wp3.jpg',
-  '/wallpapers/wp4.jpg',
-  '/wallpapers/wp5.jpg',
-  '/wallpapers/wp6.jpg',
-];
+const WALLPAPERS = Array.from({ length: 27 }, (_, i) => `/wallpapers/wp${i + 1}.jpg`);
 
 const WP_BAG_KEY = 'shinzi_hub_wp_bag_v1';
 const SHORTCUTS_KEY = 'shinzi_hub_app_shortcuts_v1';
@@ -48,7 +41,7 @@ function pickNextWallpaper(): string {
       if (Array.isArray(parsed)) bag = parsed.filter((n) => typeof n === 'number' && n >= 0 && n < WALLPAPERS.length);
     }
     if (bag.length === 0) {
-      bag = [0, 1, 2, 3, 4, 5];
+      bag = WALLPAPERS.map((_, i) => i);
       for (let i = bag.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [bag[i], bag[j]] = [bag[j], bag[i]];

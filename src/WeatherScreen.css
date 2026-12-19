@@ -10,56 +10,81 @@
   transition: background 0.35s ease;
 }
 
-/* 4 M3 Themes matching user's Stitch Weather HTML templates */
+/* 1. Day Clear / Sunny */
 .sh-wx-root.variant-day {
-  background: linear-gradient(180deg, #8FB8F6 0%, #D8E6FA 38%, #EAF1FC 100%);
+  background: linear-gradient(180deg, #6EA8F7 0%, #BBD6FA 34%, #EAF1FC 70%, #EAF1FC 100%);
   color: #191C23;
-  --wx-card: rgba(255, 255, 255, 0.72);
-  --wx-card-border: rgba(255, 255, 255, 0.85);
+  --wx-card: rgba(255, 255, 255, 0.84);
+  --wx-card-border: rgba(255, 255, 255, 0.94);
   --wx-muted: #414754;
+  --wx-pill-bg: #FFDBCB;
+  --wx-pill-text: #341100;
+  --wx-now-bg: #D8E2FF;
   --wx-bar-track: rgba(25, 28, 35, 0.12);
   --wx-bar-fill: linear-gradient(90deg, #1A73E8, #F9AB00);
 }
 
+/* 2. Night Clear (Deep Starry Night Sky — NOT flat black) */
 .sh-wx-root.variant-night {
-  background: linear-gradient(180deg, #0B0E15 0%, #10131A 45%, #161B26 100%);
+  background: linear-gradient(180deg, #0D162C 0%, #13203E 36%, #10131A 74%, #10131A 100%);
   color: #E0E2EC;
-  --wx-card: rgba(29, 32, 39, 0.78);
-  --wx-card-border: rgba(255, 255, 255, 0.1);
-  --wx-muted: #9BA3B5;
-  --wx-bar-track: rgba(255, 255, 255, 0.12);
+  --wx-card: rgba(29, 32, 39, 0.84);
+  --wx-card-border: rgba(173, 199, 255, 0.12);
+  --wx-muted: #A3AEC4;
+  --wx-pill-bg: rgba(173, 199, 255, 0.14);
+  --wx-pill-text: #D8E2FF;
+  --wx-now-bg: rgba(173, 199, 255, 0.16);
+  --wx-bar-track: rgba(255, 255, 255, 0.14);
   --wx-bar-fill: linear-gradient(90deg, #ADC7FF, #F9AB00);
 }
 
+/* 3. Rainy (Seattle Slate/Storm) */
 .sh-wx-root.variant-rainy {
-  background: linear-gradient(180deg, #132230 0%, #1E3244 45%, #141D26 100%);
+  background: linear-gradient(180deg, #1A2F44 0%, #243E57 36%, #131B24 76%, #131B24 100%);
   color: #E4EDF5;
-  --wx-card: rgba(24, 38, 52, 0.76);
-  --wx-card-border: rgba(173, 199, 255, 0.14);
+  --wx-card: rgba(24, 38, 52, 0.82);
+  --wx-card-border: rgba(173, 199, 255, 0.16);
   --wx-muted: #9FB5C9;
-  --wx-bar-track: rgba(255, 255, 255, 0.12);
+  --wx-pill-bg: rgba(77, 168, 218, 0.18);
+  --wx-pill-text: #CFE9FA;
+  --wx-now-bg: rgba(77, 168, 218, 0.22);
+  --wx-bar-track: rgba(255, 255, 255, 0.14);
   --wx-bar-fill: linear-gradient(90deg, #4DA8DA, #ADC7FF);
 }
 
+/* 4. Snowy (Denver Crisp Ice) */
 .sh-wx-root.variant-snowy {
-  background: linear-gradient(180deg, #B8CEEC 0%, #DCE7F7 42%, #EEF3FC 100%);
+  background: linear-gradient(180deg, #AFC9EC 0%, #DAE6F8 36%, #EEF3FC 72%, #EEF3FC 100%);
   color: #191C23;
-  --wx-card: rgba(255, 255, 255, 0.78);
-  --wx-card-border: rgba(255, 255, 255, 0.92);
+  --wx-card: rgba(255, 255, 255, 0.86);
+  --wx-card-border: rgba(255, 255, 255, 0.96);
   --wx-muted: #4A5468;
+  --wx-pill-bg: #D8E2FF;
+  --wx-pill-text: #15305B;
+  --wx-now-bg: #D8E2FF;
   --wx-bar-track: rgba(25, 28, 35, 0.12);
   --wx-bar-fill: linear-gradient(90deg, #5B8DEF, #ADC7FF);
 }
 
-.sh-wx-ambient-glow {
+.sh-wx-atmosphere {
   position: absolute;
-  top: -80px;
-  right: -60px;
-  width: 260px;
-  height: 260px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.22) 0%, transparent 70%);
+  inset: 0;
   pointer-events: none;
+  z-index: 0;
+}
+
+.sh-wx-root.variant-night .sh-wx-atmosphere {
+  background-image:
+    radial-gradient(1.5px 1.5px at 20% 10%, rgba(255, 255, 255, 0.85), transparent),
+    radial-gradient(1px 1px at 42% 16%, rgba(255, 255, 255, 0.65), transparent),
+    radial-gradient(1.5px 1.5px at 68% 8%, rgba(255, 255, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 84% 18%, rgba(255, 255, 255, 0.7), transparent),
+    radial-gradient(1.5px 1.5px at 14% 26%, rgba(173, 199, 255, 0.75), transparent),
+    radial-gradient(1px 1px at 56% 24%, rgba(255, 255, 255, 0.6), transparent);
+}
+
+.sh-wx-root.variant-day .sh-wx-atmosphere {
+  background: radial-gradient(circle at 82% 8%, rgba(249, 171, 0, 0.35), transparent 42%);
 }
 
 .sh-wx-scroll {
@@ -67,7 +92,7 @@
   z-index: 2;
   flex: 1;
   overflow-y: auto;
-  padding: calc(env(safe-area-inset-top, 14px) + 48px) 16px 40px;
+  padding: calc(env(safe-area-inset-top, 14px) + 46px) 16px 40px;
   max-width: 620px;
   width: 100%;
   margin: 0 auto;
@@ -176,7 +201,7 @@
 }
 
 .sh-wx-hero {
-  padding: 14px 6px 8px;
+  padding: 10px 6px 6px;
 }
 
 .sh-wx-hero-main {
@@ -186,14 +211,14 @@
 }
 
 .sh-wx-hero-temp {
-  font-size: 76px;
+  font-size: 78px;
   font-weight: 500;
   letter-spacing: -3px;
   line-height: 1;
 }
 
 .sh-wx-hero-cond {
-  margin: 8px 0 2px;
+  margin: 6px 0 2px;
   font-size: 20px;
   font-weight: 600;
 }
@@ -203,6 +228,19 @@
   font-size: 13px;
   color: var(--wx-muted);
   font-weight: 500;
+}
+
+.sh-wx-advisory-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--wx-pill-bg);
+  color: var(--wx-pill-text);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .sh-wx-card {
@@ -225,7 +263,7 @@
 
 .sh-wx-hourly-strip {
   display: flex;
-  gap: 14px;
+  gap: 10px;
   overflow-x: auto;
   padding-bottom: 4px;
 }
@@ -239,8 +277,14 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  min-width: 52px;
+  min-width: 54px;
+  padding: 8px 6px;
+  border-radius: 18px;
   flex-shrink: 0;
+}
+
+.sh-wx-hour-item.now {
+  background: var(--wx-now-bg);
 }
 
 .sh-wx-hour-temp {
@@ -273,7 +317,7 @@
 }
 
 .sh-wx-day-name {
-  width: 54px;
+  width: 52px;
   font-weight: 600;
 }
 
@@ -345,9 +389,88 @@
   color: var(--wx-muted);
 }
 
+.sh-wx-bento-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sh-wx-mini-svg {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+}
+
 .sh-wx-bento-val {
   font-size: 20px;
   font-weight: 700;
+}
+
+.sh-wx-bento-accent {
+  font-size: 12px;
+  font-weight: 700;
+  color: #4DA8DA;
+}
+
+.sh-wx-bento-sub {
+  font-size: 12px;
+  color: var(--wx-muted);
+}
+
+.sh-wx-scale-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  margin: 2px 0;
+}
+
+.sh-wx-scale-bar.uv {
+  background: linear-gradient(90deg, #1E8E3E, #F9AB00, #E37400, #D93025, #8E24AA);
+}
+
+.sh-wx-scale-bar.aqi {
+  background: linear-gradient(90deg, #1E8E3E, #F9AB00, #E37400, #D93025);
+}
+
+.sh-wx-scale-dot {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #191C23;
+}
+
+.sh-wx-sun-arc-svg {
+  width: 100%;
+  max-height: 78px;
+}
+
+.sh-wx-sun-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.sh-wx-sun-times small {
+  display: block;
+  font-size: 11px;
+  color: var(--wx-muted);
+}
+
+.sh-wx-sun-times strong {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sh-wx-rain-total-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .sh-wx-search-backdrop {
