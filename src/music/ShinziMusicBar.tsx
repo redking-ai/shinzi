@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Play, Pause, Heart, Music } from 'lucide-react';
+import { Play, Pause, Heart, Music, X } from 'lucide-react';
 import { shinziMusicService, MusicPlayerState } from './shinziMusicService';
 import './ShinziMusicBar.css';
 
@@ -67,6 +67,14 @@ export const ShinziMusicBar: React.FC<ShinziMusicBarProps> = ({ onOpenMusic }) =
             ) : (
               <Play size={18} fill="currentColor" style={{ marginLeft: 1 }} />
             )}
+          </button>
+
+          <button
+            className="shm-mini-btn"
+            onClick={() => shinziMusicService.stopAndClear()}
+            aria-label="Stop and close player"
+          >
+            <X size={18} />
           </button>
         </div>
       </div>

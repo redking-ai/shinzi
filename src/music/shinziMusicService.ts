@@ -801,6 +801,29 @@ class ShinziMusicService {
     this.isExpanded = expanded;
     this.emit();
   }
+
+  public stopAndClear() {
+    this.userPaused = true;
+    this.isPlaying = false;
+    this.isBuffering = false;
+    this.currentTime = 0;
+    this.duration = 0;
+    this.currentTrack = null;
+    this.isExpanded = false;
+    this.stopProgress();
+    if (this.isNativeAndroid()) {
+      try {
+        this.getNativePlugin()?.stopMusicNotification?.().catch?.(() => {});
+      } catch {}
+    }
+    if (this.player?.stopVideo) {
+      try {
+        this.player.stopVideo();
+      } catch {}
+    }
+    this.updateMediaSession(false);
+    this.emit();
+  }
 }
 
 export const shinziMusicService = new ShinziMusicService();
