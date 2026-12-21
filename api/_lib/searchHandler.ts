@@ -141,10 +141,33 @@ async function fetchWikiSummary(query: string) {
   }
 }
 
+function unwrapBingUrl(raw: string): string {
+  const unescaped = String(raw || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+  if (!unescaped) return '';
+  try {
+    if (unescaped.includes('/ck/a?') && unescaped.includes('u=a1')) {
+      const uMatch = unescaped.match(/[?&]u=a1([^&]+)/);
+      if (uMatch?.[1]) {
+        let b64 = uMatch[1].replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        const decoded = Buffer.from(b64, 'base64').toString('utf8');
+        if (decoded.startsWith('http')) return decoded;
+      }
+    }
+  } catch {}
+  return unescaped;
+}
+
 async function fetchWebResults(query: string) {
   const results: any[] = [];
+
+  // Primary: Bing Web Search HTML (reliable & clean b_algo cards, zero API key)
   try {
-    const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+    const res = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(query)}&count=15`, {
       headers: {
         'User-Agent': UA,
         Accept: 'text/html,application/xhtml+xml',
@@ -153,19 +176,21 @@ async function fetchWebResults(query: string) {
     });
     if (res.ok) {
       const html = await res.text();
-      const blocks = html.split(/<div[^>]*class="[^"]*result\b[^"]*"[^>]*>/i).slice(1);
+      const blocks = html.split('<li class="b_algo"').slice(1);
       for (const block of blocks) {
-        if (results.length >= 18) break;
-        const linkMatch = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
-        if (!linkMatch) continue;
-        const url = unwrapDdgUrl(linkMatch[1]);
-        if (!url || !url.startsWith('http')) continue;
-        const title = decodeHtml(linkMatch[2]);
-        const snipMatch = block.match(/<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/i)
-          || block.match(/<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+        if (results.length >= 16) break;
+        const h2Match = block.match(/<h2[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+        if (!h2Match) continue;
+        const url = unwrapBingUrl(h2Match[1]);
+        if (!url || !url.startsWith('http') || url.includes('bing.com/ck/')) continue;
+        const title = decodeHtml(h2Match[2]);
+        const snipMatch =
+          block.match(/<p[^>]*>([\s\S]*?)<\/p>/i) ||
+          block.match(/<div[^>]*class="[^"]*b_caption[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
         const snippet = snipMatch ? decodeHtml(snipMatch[1]) : '';
         const domain = getDomain(url);
-        if (!title || domain.includes('duckduckgo.com')) continue;
+        if (!title || !domain) continue;
+        if (results.some((r) => r.url === url)) continue;
         results.push({
           title,
           url,
@@ -177,29 +202,38 @@ async function fetchWebResults(query: string) {
     }
   } catch {}
 
-  // Fallback to DuckDuckGo Lite if html returned empty
+  // Fallback: DuckDuckGo HTML if Bing returned empty
   if (results.length === 0) {
     try {
-      const res = await fetch(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`, {
-        headers: { 'User-Agent': UA },
+      const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+        headers: {
+          'User-Agent': UA,
+          Accept: 'text/html,application/xhtml+xml',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
       });
       if (res.ok) {
         const html = await res.text();
-        const re = /<a[^>]*rel="nofollow"[^>]*href="([^"]+)"[^>]*class="result-link"[^>]*>([\s\S]*?)<\/a>/gi;
-        let m: RegExpExecArray | null;
-        while ((m = re.exec(html)) && results.length < 15) {
-          const url = unwrapDdgUrl(m[1]);
-          const title = decodeHtml(m[2]);
+        const blocks = html.split(/<div[^>]*class="[^"]*result\b[^"]*"[^>]*>/i).slice(1);
+        for (const block of blocks) {
+          if (results.length >= 16) break;
+          const linkMatch = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+          if (!linkMatch) continue;
+          const url = unwrapDdgUrl(linkMatch[1]);
+          if (!url || !url.startsWith('http')) continue;
+          const title = decodeHtml(linkMatch[2]);
+          const snipMatch = block.match(/<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/i)
+            || block.match(/<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+          const snippet = snipMatch ? decodeHtml(snipMatch[1]) : '';
           const domain = getDomain(url);
-          if (url.startsWith('http') && title && !domain.includes('duckduckgo.com')) {
-            results.push({
-              title,
-              url,
-              domain,
-              snippet: '',
-              favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`,
-            });
-          }
+          if (!title || domain.includes('duckduckgo.com')) continue;
+          results.push({
+            title,
+            url,
+            domain,
+            snippet,
+            favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`,
+          });
         }
       }
     } catch {}
@@ -390,6 +424,33 @@ async function fetchYouTubeVideos(query: string, shortsOnly = false) {
             published: '',
             views: getText(r.viewCountText),
             thumb: bestThumb(r.thumbnail?.thumbnails) || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+            url: `https://www.youtube.com/shorts/${vid}`,
+            isShort: true,
+          });
+        }
+      }
+      if (node.shortsLockupViewModel) {
+        const s = node.shortsLockupViewModel;
+        const vid =
+          s?.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId ||
+          String(s?.entityId || '').replace(/^shorts-shelf-item-/, '');
+        if (vid && vid.length >= 6 && !results.some((x) => x.videoId === vid)) {
+          const accessTitle = String(s?.accessibilityText || '').split(',')[0].trim();
+          const title =
+            s?.overlayMetadata?.primaryText?.content || accessTitle || query;
+          const views = s?.overlayMetadata?.secondaryText?.content || '';
+          const thumb =
+            s?.thumbnail?.sources?.[0]?.url ||
+            s?.onTap?.innertubeCommand?.reelWatchEndpoint?.thumbnail?.thumbnails?.[0]?.url ||
+            `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+          results.push({
+            videoId: vid,
+            title,
+            channel: 'YouTube Shorts',
+            duration: 'Short',
+            published: '',
+            views,
+            thumb: thumb.startsWith('//') ? `https:${thumb}` : thumb,
             url: `https://www.youtube.com/shorts/${vid}`,
             isShort: true,
           });
