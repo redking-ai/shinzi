@@ -48,6 +48,7 @@ import { ShinziMusicBar } from './music/ShinziMusicBar';
 import AppRequiredModal, { isAppOrDesktop } from './music/AppRequiredModal';
 import HubHome, { HubDestination } from './HubHome';
 import WeatherScreen from './WeatherScreen';
+import ShinziSearch from './search/ShinziSearch';
 import HubSwitcherPill from './components/HubSwitcherPill';
 
 import logo from './assets/hero.png';
@@ -79,10 +80,10 @@ export default function App() {
     }
     return 'home';
   });
-  const [hubToast, setHubToast] = useState<string | null>(null);
   const [chatIsMain, setChatIsMain] = useState(true);
   const [serversIsMain, setServersIsMain] = useState(true);
   const [musicIsMain, setMusicIsMain] = useState(true);
+  const [searchIsMain, setSearchIsMain] = useState(true);
 
   const handleOpenMusic = () => {
     if (isAppOrDesktop()) {
@@ -93,11 +94,6 @@ export default function App() {
   };
 
   const handleHubNavigate = (dest: HubDestination) => {
-    if (dest === 'search') {
-      setHubToast('Search tool coming soon');
-      setTimeout(() => setHubToast(null), 1800);
-      return;
-    }
     if (dest === 'music') {
       handleOpenMusic();
       return;
@@ -112,16 +108,49 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onOpenMusicEvent = () => handleOpenMusic();
+    const onOpenPageEvent = (e: any) => {
+      const page = String(e?.detail?.page || '').toLowerCase();
+      if (page === 'search' || page === 'music' || page === 'chat' || page === 'weather' || page === 'home') {
+        if (page === 'music') {
+          setShowShinziMusic(true);
+        } else {
+          setShowShinziMusic(false);
+          setHubPage(page as HubDestination);
+          if (currentPath === '/servers' || currentPath === '/profile' || currentPath === '/settings') {
+            navigateTo('/chat');
+          }
+        }
+      }
+    };
     const onSwitcherContext = (e: any) => {
       const { area, isMain } = e?.detail || {};
       if (area === 'chat') setChatIsMain(Boolean(isMain));
       if (area === 'servers') setServersIsMain(Boolean(isMain));
       if (area === 'music') setMusicIsMain(Boolean(isMain));
+      if (area === 'search') setSearchIsMain(Boolean(isMain));
     };
+
+    // Consume pending shortcut page on cold start (Android App Shortcuts)
+    const plugin = (window as any).Capacitor?.Plugins?.ShinziNotification;
+    if (plugin?.getPendingPage) {
+      plugin.getPendingPage().then((res: any) => {
+        const page = String(res?.page || '').toLowerCase();
+        if (page === 'search' || page === 'music' || page === 'chat' || page === 'weather' || page === 'home') {
+          if (page === 'music') setShowShinziMusic(true);
+          else {
+            setShowShinziMusic(false);
+            setHubPage(page as HubDestination);
+          }
+        }
+      }).catch(() => {});
+    }
+
     window.addEventListener('shinzi:openMusic', onOpenMusicEvent);
+    window.addEventListener('shinzi:openPage', onOpenPageEvent);
     window.addEventListener('shinzi:switcherContext', onSwitcherContext);
     return () => {
       window.removeEventListener('shinzi:openMusic', onOpenMusicEvent);
+      window.removeEventListener('shinzi:openPage', onOpenPageEvent);
       window.removeEventListener('shinzi:switcherContext', onSwitcherContext);
     };
   }, []);
@@ -783,6 +812,10 @@ useEffect(() => {
         return <WeatherScreen />;
       }
 
+      if (hubPage === 'search') {
+        return <ShinziSearch />;
+      }
+
       // Chat main screen
       return (
         <ErrorBoundary name="ChatScreen">
@@ -940,6 +973,8 @@ useEffect(() => {
     ? 'music'
     : hubPage === 'weather'
     ? 'weather'
+    : hubPage === 'search'
+    ? 'search'
     : 'chat';
 
   const switcherVisible = Boolean(
@@ -953,6 +988,8 @@ useEffect(() => {
         ? serversIsMain
         : hubPage === 'weather'
         ? true
+        : hubPage === 'search'
+        ? searchIsMain
         : hubPage === 'chat'
         ? chatIsMain
         : false)
@@ -973,26 +1010,6 @@ useEffect(() => {
       )}
       {showAppRequired && (
         <AppRequiredModal onClose={() => setShowAppRequired(false)} />
-      )}
-      {hubToast && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: 28,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 100080,
-            background: '#ffffff',
-            color: '#000000',
-            padding: '9px 16px',
-            borderRadius: 999,
-            fontSize: 13,
-            fontWeight: 700,
-            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
-          }}
-        >
-          {hubToast}
-        </div>
       )}
       {platformSuccessModal && (
         <SpotifyConfirmationModal

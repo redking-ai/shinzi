@@ -1,9 +1,13 @@
 import { adminDb } from "./_lib/firebaseAdmin.js";
 import musicHandler from "./_lib/musicHandler.js";
+import searchHandler from "./_lib/searchHandler.js";
 
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/search") || url.searchParams.has("mode")) {
+      return searchHandler.fetch(request);
+    }
     if (url.searchParams.has("action")) {
       return musicHandler.fetch(request);
     }

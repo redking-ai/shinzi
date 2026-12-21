@@ -4,4 +4,12 @@
     <string name="title_activity_main">Shinzi</string>
     <string name="package_name">com.shinzi.app</string>
     <string name="custom_url_scheme">com.shinzi.app</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Open Shinzi Search</string>
+    <string name="shortcut_music_short">Music</string>
+    <string name="shortcut_music_long">Open Shinzi Music</string>
+    <string name="shortcut_chat_short">Chat</string>
+    <string name="shortcut_chat_long">Open Shinzi Chat</string>
+    <string name="shortcut_weather_short">Weather</string>
+    <string name="shortcut_weather_long">Open Shinzi Weather</string>
 </resources>

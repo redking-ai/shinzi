@@ -26,13 +26,13 @@ interface HubHomeProps {
   onNavigate: (dest: HubDestination) => void;
 }
 
-const WALLPAPERS = Array.from({ length: 27 }, (_, i) => `/wallpapers/wp${i + 1}.jpg`);
+export const WALLPAPERS = Array.from({ length: 27 }, (_, i) => `/wallpapers/wp${i + 1}.jpg`);
 
 const WP_BAG_KEY = 'shinzi_hub_wp_bag_v1';
 const SHORTCUTS_KEY = 'shinzi_hub_app_shortcuts_v1';
 const MANUAL_GAMES_KEY = 'shinzi_hub_manual_games_v1';
 
-function pickNextWallpaper(): string {
+export function pickNextWallpaper(): string {
   try {
     let bag: number[] = [];
     const raw = localStorage.getItem(WP_BAG_KEY);

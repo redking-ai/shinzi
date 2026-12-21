@@ -91,6 +91,7 @@ public class ShinziNotificationPlugin extends Plugin {
 
     // Track pending notification chat opened by tap
     private static volatile String pendingConvId = null;
+    private static volatile String pendingPage = null;
     private static volatile String pendingSenderUid = null;
 
     // Deduplication tracker for incoming call alerts
@@ -922,6 +923,23 @@ public class ShinziNotificationPlugin extends Plugin {
         // Consume pending
         pendingConvId = null;
         pendingSenderUid = null;
+        call.resolve(res);
+    }
+
+    public static void setPendingPage(String page) {
+        pendingPage = page;
+        if (instance != null && page != null && !page.isEmpty()) {
+            JSObject data = new JSObject();
+            data.put("page", page);
+            instance.notifyListeners("onShortcutOpened", data);
+        }
+    }
+
+    @PluginMethod
+    public void getPendingPage(PluginCall call) {
+        JSObject res = new JSObject();
+        res.put("page", pendingPage != null ? pendingPage : "");
+        pendingPage = null;
         call.resolve(res);
     }
 

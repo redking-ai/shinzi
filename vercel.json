@@ -7,6 +7,10 @@
       "destination": "/api/health"
     },
     {
+      "source": "/api/search",
+      "destination": "/api/health"
+    },
+    {
       "source": "/((?!api/|hello\\.html$).*)",
       "destination": "/index.html"
     }

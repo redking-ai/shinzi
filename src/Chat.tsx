@@ -38,6 +38,7 @@ import {
   BarChart3,
   Bell,
   Calendar,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -706,7 +707,7 @@ export function useResolvedAvatarUri(
   });
 
   useEffect(() => {
-    if (group) {
+    if (group && !isValidMediaUrl(photoURL)) {
       setImageUri(null);
       setLoading(false);
       return;
@@ -1588,6 +1589,9 @@ export default function Chat({ onNavigate }: ChatProps) {
   const [groupDescription, setGroupDescription] = useState('');
   const [groupSelected, setGroupSelected] = useState<Record<string, boolean>>({});
   const [creatingGroup, setCreatingGroup] = useState(false);
+  const [groupIconFile, setGroupIconFile] = useState<File | null>(null);
+  const [groupIconPreview, setGroupIconPreview] = useState<string | null>(null);
+  const groupIconInputRef = useRef<HTMLInputElement | null>(null);
 
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollDescription, setPollDescription] = useState('');
@@ -4177,10 +4181,34 @@ const handleSearchMessage = async (target: Rec) => {
 
       lastReadAt[uid] = serverTimestamp();
 
+      let groupPhotoURL = '';
+      let groupAvatarFileId = '';
+      if (groupIconFile) {
+        try {
+          if (!drive.hasActiveSession) {
+            await drive.connectDrive();
+          }
+          const mimeType = groupIconFile.type || 'image/jpeg';
+          const uploaded = await drive.uploadFile({
+            file: groupIconFile,
+            fileName: groupIconFile.name || `group_${Date.now()}.jpg`,
+            mimeType,
+            folderType: 'photos',
+          });
+          await drive.makeFilePublic(uploaded.fileId);
+          groupAvatarFileId = uploaded.fileId;
+          groupPhotoURL = `https://lh3.googleusercontent.com/d/${uploaded.fileId}=s400`;
+        } catch (uploadErr) {
+          console.warn('Group icon Drive upload failed:', uploadErr);
+          notify('Group icon skipped', 'Could not upload icon to Google Drive.');
+        }
+      }
+
       const conversationRef = await addDoc(collection(db, 'conversations'), {
         type: 'group',
         name,
         description: groupDescription.trim(),
+        ...(groupPhotoURL ? { photoURL: groupPhotoURL, avatarFileId: groupAvatarFileId } : {}),
         memberIds,
         memberProfiles,
         favoriteBy,
@@ -4196,10 +4224,15 @@ const handleSearchMessage = async (target: Rec) => {
 
       const snapshot = await getDoc(conversationRef);
 
+      if (groupIconPreview) {
+        try { URL.revokeObjectURL(groupIconPreview); } catch {}
+      }
       setShowGroup(false);
       setGroupName('');
       setGroupDescription('');
       setGroupSelected({});
+      setGroupIconFile(null);
+      setGroupIconPreview(null);
 
       await openConversation({ id: conversationRef.id, ...snapshot.data() });
     } catch (error) {
@@ -6214,7 +6247,7 @@ const handleSearchMessage = async (target: Rec) => {
                   name={name}
                   photoURL={
                     item.type === 'group'
-                      ? undefined
+                      ? item.photoURL
                       : (userLiveAvatars[otherId] || otherProfile?.photoURL)
                   }
                   profileAssetId={
@@ -6817,6 +6850,7 @@ const handleSearchMessage = async (target: Rec) => {
             <UserAvatar
               uid={undefined}
               name={name}
+              photoURL={isGroup ? selectedConversation?.photoURL : undefined}
               group={isGroup}
               size="md"
             />
@@ -7393,15 +7427,62 @@ const handleSearchMessage = async (target: Rec) => {
       )}
 
       {showGroup && (
-        <Sheet title="Create group" tall onClose={() => setShowGroup(false)} className="shc-sheet-group">
+        <Sheet
+          title="Create group"
+          tall
+          onClose={() => {
+            setShowGroup(false);
+            if (groupIconPreview) {
+              try { URL.revokeObjectURL(groupIconPreview); } catch {}
+            }
+            setGroupIconFile(null);
+            setGroupIconPreview(null);
+          }}
+          className="shc-sheet-group"
+        >
           <div className="shc-group-top">
-            <input
-              className="shc-input"
-              placeholder="Group name"
-              value={groupName}
-              maxLength={60}
-              onChange={(e) => setGroupName(e.target.value)}
-            />
+            <div className="shc-group-name-row">
+              <input
+                ref={groupIconInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  if (groupIconPreview) {
+                    try { URL.revokeObjectURL(groupIconPreview); } catch {}
+                  }
+                  setGroupIconFile(file);
+                  setGroupIconPreview(URL.createObjectURL(file));
+                }}
+              />
+              <button
+                type="button"
+                className={`shc-group-avatar-pick ${groupIconPreview ? 'has-img' : ''}`}
+                onClick={() => groupIconInputRef.current?.click()}
+                aria-label="Upload group icon"
+                title="Upload group icon"
+              >
+                {groupIconPreview ? (
+                  <img src={groupIconPreview} alt="Group icon" />
+                ) : (
+                  <Camera size={20} />
+                )}
+                <span className="shc-group-avatar-badge">
+                  <Plus size={11} />
+                </span>
+              </button>
+
+              <input
+                className="shc-input"
+                placeholder="Group name"
+                value={groupName}
+                maxLength={60}
+                onChange={(e) => setGroupName(e.target.value)}
+              />
+            </div>
 
             <textarea
               className="shc-input shc-input-multi"

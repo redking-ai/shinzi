@@ -2767,11 +2767,11 @@
 .shc-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 100070;
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.7);
+  background: rgba(0, 0, 0, 0.72);
   animation: shc-fade 0.15s ease;
 }
 
@@ -2892,10 +2892,77 @@
   display: flex !important;
   flex-direction: column !important;
   height: auto !important;
-  max-height: 85dvh !important;
+  max-height: 88dvh !important;
   overflow: hidden !important;
   padding: 16px 18px 0 !important;
   gap: 0 !important;
+  background: #1b1d22 !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.shc-sheet-group .shc-input {
+  background: #2f323a !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+.shc-group-name-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.shc-group-name-row .shc-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.shc-group-avatar-pick {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1.5px dashed rgba(255, 255, 255, 0.32);
+  background: #2f323a;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  overflow: visible;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.shc-group-avatar-pick:active {
+  transform: scale(0.95);
+}
+
+.shc-group-avatar-pick.has-img {
+  border-style: solid;
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.shc-group-avatar-pick img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.shc-group-avatar-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #1b1d22;
 }
 
 .shc-sheet-group .shc-sheet-head {
@@ -2911,8 +2978,8 @@
 }
 
 .shc-picker.shc-group-picker {
-  flex: 0 1 auto !important;
-  max-height: 38vh !important;
+  flex: 1 1 auto !important;
+  max-height: 40vh !important;
   min-height: 0 !important;
   overflow-y: auto !important;
   -webkit-overflow-scrolling: touch;
@@ -2927,22 +2994,26 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: 12px;
-  padding: 12px 0 calc(20px + env(safe-area-inset-bottom, 0px));
-  background: var(--surface);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  margin-top: 10px;
+  padding: 12px 0 calc(26px + env(safe-area-inset-bottom, 0px));
+  background: #1b1d22;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
   z-index: 10;
 }
 
 .shc-group-sticky-footer .shc-count {
   margin: 0;
   font-size: 13px;
-  color: var(--muted);
-  font-weight: 500;
+  color: #c2c5ce;
+  font-weight: 600;
 }
 
 .shc-group-sticky-footer .shc-primary {
   width: 100%;
+  min-height: 48px;
+  background: #ffffff !important;
+  color: #000000 !important;
+  font-weight: 800;
 }
 
 .shc-picker-row {

@@ -288,6 +288,24 @@ public class MainActivity extends BridgeActivity {
             String convId = uri.getQueryParameter("conv");
             String userUid = uri.getQueryParameter("user");
             String spotifyCode = uri.getQueryParameter("code");
+            String shortcutPage = uri.getQueryParameter("page");
+
+            if (shortcutPage != null && !shortcutPage.isEmpty()) {
+                ShinziNotificationPlugin.setPendingPage(shortcutPage);
+                Handler pageHandler = new Handler(Looper.getMainLooper());
+                for (int delay : new int[]{0, 350, 900, 1800}) {
+                    pageHandler.postDelayed(() -> {
+                        try {
+                            WebView webView = getBridge().getWebView();
+                            if (webView != null) {
+                                String safePage = shortcutPage.replace("'", "\\'");
+                                String js = "window.dispatchEvent(new CustomEvent('shinzi:openPage', { detail: { page: '" + safePage + "' } }));";
+                                webView.evaluateJavascript(js, null);
+                            }
+                        } catch (Exception ignored) {}
+                    }, delay);
+                }
+            }
 
             if (spotifyCode != null && !spotifyCode.isEmpty()) {
                 new Handler(Looper.getMainLooper()).postDelayed(() -> {
