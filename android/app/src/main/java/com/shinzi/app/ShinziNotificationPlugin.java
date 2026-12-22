@@ -1532,4 +1532,24 @@ public class ShinziNotificationPlugin extends Plugin {
             call.reject("Launch failed: " + e.getMessage());
         }
     }
+
+    @PluginMethod
+    public void openInShinziBrowser(PluginCall call) {
+        String url = call.getString("url", "");
+        String title = call.getString("title", "");
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("Missing url");
+            return;
+        }
+        try {
+            Intent intent = new Intent(getContext(), ShinziBrowserActivity.class);
+            intent.putExtra("url", url.trim());
+            intent.putExtra("title", title != null ? title : "");
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve(new JSObject().put("success", true));
+        } catch (Throwable e) {
+            call.reject("Failed to open Shinzi Browser: " + e.getMessage());
+        }
+    }
 }

@@ -530,7 +530,8 @@ export default function ShinziSearch() {
 
     recordHistory({ type: 'site', title: displayTitle, url: safeUrl, domain, favicon: fav }, isHideMode);
 
-    // On native Android APK, ALWAYS open external websites in Chrome Custom Tabs (works for YouTube, Instagram, Discord, Merriam-Webster, Cambridge, etc.)
+    // On native Android APK, open inside Shinzi's OWN native WebView browser (ShinziBrowserActivity)
+    // — ZERO Chrome UI, and X-Frame-Options NEVER blocks YouTube/Instagram/Discord/Cambridge/etc.!
     const cap = (window as any).Capacitor;
     const isAndroidApp =
       Capacitor.isNativePlatform() ||
@@ -540,6 +541,17 @@ export default function ShinziSearch() {
 
     if (isAndroidApp) {
       try {
+        if (cap?.Plugins?.ShinziNotification?.openInShinziBrowser) {
+          await cap.Plugins.ShinziNotification.openInShinziBrowser({
+            url: safeUrl,
+            title: displayTitle,
+          });
+          return;
+        }
+      } catch (nativeErr) {
+        console.warn('[ShinziSearch] openInShinziBrowser failed, falling back:', nativeErr);
+      }
+      try {
         await Browser.open({
           url: safeUrl,
           toolbarColor: '#141517',
@@ -547,14 +559,6 @@ export default function ShinziSearch() {
         });
         return;
       } catch (e) {
-        console.warn('[ShinziSearch] Browser.open failed, trying native fallback:', e);
-        try {
-          if (cap?.Plugins?.Browser?.open) {
-            await cap.Plugins.Browser.open({ url: safeUrl, toolbarColor: '#141517' });
-            return;
-          }
-        } catch {}
-        // Last fallback inside Android WebView: open in external browser cleanly
         window.open(safeUrl, '_blank', 'noopener,noreferrer');
         return;
       }
@@ -1501,10 +1505,10 @@ export default function ShinziSearch() {
               </div>
             )}
 
-            {/* ALL TAB (with AI Overview card at top!) */}
+            {/* ALL TAB (with persistent AI Overview card — never disappears silently!) */}
             {!loadingResults && !searchError && currentResultTab === 'all' && (
               <>
-                {(aiOverviewLoading || aiOverviewText) && (
+                {(aiOverviewLoading || aiOverviewText || aiOverviewError) && (
                   <div className="shs-ai-overview">
                     <div className="shs-ai-head">
                       <div className="shs-ai-head-left">
@@ -1513,7 +1517,7 @@ export default function ShinziSearch() {
                       </div>
                       {aiOverviewLoading ? (
                         <span className="shs-ai-gen-label">Generating…</span>
-                      ) : (
+                      ) : aiOverviewText ? (
                         <button
                           type="button"
                           className="shs-ai-foot-btn"
@@ -1525,11 +1529,22 @@ export default function ShinziSearch() {
                           <Copy size={12} />
                           Copy
                         </button>
-                      )}
+                      ) : null}
                     </div>
 
                     {aiOverviewLoading ? (
                       <div className="shs-ai-shimmer"><i /><i /><i /></div>
+                    ) : aiOverviewError && !aiOverviewText ? (
+                      <div className="shs-ai-foot" style={{ justifyContent: 'space-between' }}>
+                        <span style={{ fontSize: 13, color: '#9ca3af' }}>{aiOverviewError}</span>
+                        <button
+                          type="button"
+                          className="shs-ai-foot-btn"
+                          onClick={() => void fetchAiOverview(activeTab.query || '')}
+                        >
+                          Try again
+                        </button>
+                      </div>
                     ) : (
                       <>
                         <div className={`shs-ai-body ${aiOverviewExpanded ? '' : 'collapsed'}`}>
