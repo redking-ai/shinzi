@@ -28,6 +28,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { Browser } from '@capacitor/browser';
+import { Capacitor } from '@capacitor/core';
 import { pickNextWallpaper } from '../HubHome';
 import { useDriveStore } from '../driveStore';
 import { downloadToDevice } from '../downloadHelper';
@@ -154,7 +156,9 @@ function readJson<T>(key: string, fallback: T): T {
 
 export default function ShinziSearch() {
   const drive = useDriveStore();
-  const [wallpaperUrl] = useState<string>(() => pickNextWallpaper());
+  const [wallpaperUrl, setWallpaperUrl] = useState<string>(() => pickNextWallpaper());
+  const detailBodyRef = useRef<HTMLDivElement | null>(null);
+  const aiReqIdRef = useRef(0);
 
   const [normalTabs, setNormalTabs] = useState<SearchTab[]>(() => {
     const saved = readJson<SearchTab[]>(TABS_KEY, []);
@@ -324,23 +328,28 @@ export default function ShinziSearch() {
     });
   };
 
-  // Call Shinzi AI backend (Groq -> Gemini -> OpenRouter :free fallback)
+  // Call Shinzi AI backend with 15s AbortController + stale-request guard (NEVER hangs on Generating...)
   const fetchAiOverview = async (q: string) => {
     const clean = q.trim();
     if (!clean) return;
+    const reqId = ++aiReqIdRef.current;
     setAiOverviewQuery(clean);
     setAiOverviewLoading(true);
     setAiOverviewError(null);
     setAiOverviewText('');
     setAiOverviewSources([]);
     setAiOverviewExpanded(false);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 16000);
     try {
       const res = await fetch('/api/search?mode=ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ q: clean }),
+        signal: controller.signal,
       });
       const data = await res.json();
+      if (reqId !== aiReqIdRef.current) return;
       if (!res.ok || !data?.ok || !data?.answer) {
         throw new Error(data?.error || 'Could not generate AI summary');
       }
@@ -357,9 +366,19 @@ export default function ShinziSearch() {
         },
       ]);
     } catch (err) {
-      setAiOverviewError(err instanceof Error ? err.message : 'AI unavailable right now');
+      if (reqId !== aiReqIdRef.current) return;
+      setAiOverviewError(
+        err instanceof Error && err.name === 'AbortError'
+          ? 'AI took too long to respond. Tap Try again.'
+          : err instanceof Error
+          ? err.message
+          : 'AI unavailable right now'
+      );
     } finally {
-      setAiOverviewLoading(false);
+      clearTimeout(timer);
+      if (reqId === aiReqIdRef.current) {
+        setAiOverviewLoading(false);
+      }
     }
   };
 
@@ -371,6 +390,8 @@ export default function ShinziSearch() {
     setAiMessages(nextHistory);
     setAiFollowup('');
     setAiSending(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 16000);
     try {
       const res = await fetch('/api/search?mode=ai', {
         method: 'POST',
@@ -379,6 +400,7 @@ export default function ShinziSearch() {
           q: prompt,
           history: aiMessages.map((m) => ({ role: m.role, content: m.content })),
         }),
+        signal: controller.signal,
       });
       const data = await res.json();
       if (!res.ok || !data?.ok || !data?.answer) {
@@ -400,10 +422,16 @@ export default function ShinziSearch() {
         {
           id: makeId('aie'),
           role: 'assistant',
-          content: err instanceof Error ? err.message : 'Shinzi AI is busy right now. Try again.',
+          content:
+            err instanceof Error && err.name === 'AbortError'
+              ? 'AI took too long to respond. Please try again.'
+              : err instanceof Error
+              ? err.message
+              : 'Shinzi AI is busy right now. Try again.',
         },
       ]);
     } finally {
+      clearTimeout(timer);
       setAiSending(false);
     }
   };
@@ -480,7 +508,14 @@ export default function ShinziSearch() {
     if (showTyping) setTimeout(() => typingInputRef.current?.focus(), 60);
   }, [showTyping]);
 
-  // Open website via Chrome Custom Tabs on Android APK (fixes ERR_BLOCKED_BY_RESPONSE!), or in-app/clean card on Web
+  // Reset scroll to TOP cleanly every time a new image is opened inside Image Detail Sheet!
+  useEffect(() => {
+    if (selectedImage && detailBodyRef.current) {
+      detailBodyRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [selectedImage?.id]);
+
+  // Open website via Chrome Custom Tabs on Android APK (fixes ALL ERR_BLOCKED_BY_RESPONSE!), or in-app/clean card on Web
   const openUrlInTab = async (url: string, title?: string) => {
     const safeUrl = url.startsWith('http') ? url : `https://${url}`;
     const domain = getDomainLabel(safeUrl);
@@ -495,18 +530,34 @@ export default function ShinziSearch() {
 
     recordHistory({ type: 'site', title: displayTitle, url: safeUrl, domain, favicon: fav }, isHideMode);
 
-    // On native Android APK, use @capacitor/browser (Chrome Custom Tabs) when available — zero ERR_BLOCKED_BY_RESPONSE!
+    // On native Android APK, ALWAYS open external websites in Chrome Custom Tabs (works for YouTube, Instagram, Discord, Merriam-Webster, Cambridge, etc.)
     const cap = (window as any).Capacitor;
-    const isNative = Boolean(cap?.isNativePlatform?.());
-    if (isNative && cap?.Plugins?.Browser?.open) {
+    const isAndroidApp =
+      Capacitor.isNativePlatform() ||
+      cap?.getPlatform?.() === 'android' ||
+      cap?.getPlatform?.() === 'ios' ||
+      /; wv\)/i.test(navigator.userAgent);
+
+    if (isAndroidApp) {
       try {
-        await cap.Plugins.Browser.open({
+        await Browser.open({
           url: safeUrl,
           toolbarColor: '#141517',
           presentationStyle: 'popover',
         });
         return;
-      } catch {}
+      } catch (e) {
+        console.warn('[ShinziSearch] Browser.open failed, trying native fallback:', e);
+        try {
+          if (cap?.Plugins?.Browser?.open) {
+            await cap.Plugins.Browser.open({ url: safeUrl, toolbarColor: '#141517' });
+            return;
+          }
+        } catch {}
+        // Last fallback inside Android WebView: open in external browser cleanly
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
+        return;
+      }
     }
 
     let tabId = activeTab?.id;
@@ -592,6 +643,9 @@ export default function ShinziSearch() {
     const nt = createEmptyTab(hide, groupId);
     setShowMenu(false);
     setShowTabsMenu(false);
+    if (openNow && !hide) {
+      setWallpaperUrl(pickNextWallpaper());
+    }
     if (hide) {
       setHideTabs((prev) => [...prev, nt]);
       if (openNow) {
@@ -614,6 +668,9 @@ export default function ShinziSearch() {
     setIsHideMode(hide);
     if (hide) setActiveHideTabId(tab.id);
     else setActiveNormalTabId(tab.id);
+    if (tab.mode === 'home' && !hide) {
+      setWallpaperUrl(pickNextWallpaper());
+    }
     setView(tab.mode);
     if (tab.mode === 'results' && tab.query) {
       void fetchSearchMode(tab.query, tab.resultTab || 'all');
@@ -2359,6 +2416,7 @@ export default function ShinziSearch() {
             aria-label="Search home"
             onClick={() => {
               if (activeTab) updateTab(activeTab.id, { mode: 'home', title: isHideMode ? 'Shinzi Hide' : 'New tab' });
+              if (!isHideMode) setWallpaperUrl(pickNextWallpaper());
               setView('home');
             }}
           >
@@ -2744,7 +2802,7 @@ export default function ShinziSearch() {
                 <X size={20} />
               </button>
             </div>
-            <div className="shs-detail-body">
+            <div className="shs-detail-body" ref={detailBodyRef}>
               <img
                 src={selectedImage.imageUrl}
                 alt={selectedImage.title}

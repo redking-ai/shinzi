@@ -171,6 +171,21 @@ const IFRAME_BLOCKED_DOMAINS = [
   'amazon.in',
   'amazon.com',
   'flipkart.com',
+  'merriam-webster.com',
+  'dictionary.cambridge.org',
+  'cambridge.org',
+  'wa.gov',
+  'apple.com',
+  'microsoft.com',
+  'google.co.in',
+  'play.google.com',
+  'quora.com',
+  'medium.com',
+  'pinterest.com',
+  'roblox.com',
+  'fandom.com',
+  'deviantart.com',
+  'toyhou.se',
 ];
 
 export function isLikelyIframeBlocked(urlStr?: string): boolean {

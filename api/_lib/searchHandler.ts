@@ -575,16 +575,36 @@ async function fetchNewsResults(query: string) {
   return articles;
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function generateAiAnswer(
   query: string,
   history: { role: 'user' | 'assistant'; content: string }[] = []
 ): Promise<{ answer: string; provider: string; sources: any[] }> {
-  // Grab quick web context so Shinzi AI gives grounded, up-to-date answers with source chips
-  const [web, wiki] = await Promise.all([
-    fetchWebResults(query).catch(() => []),
-    fetchWikiSummary(query).catch(() => null),
-  ]);
-  const topSources = web.slice(0, 5);
+  // Fast bounded web context (max 2.2s so slow web fetches NEVER stall AI!)
+  let topSources: any[] = [];
+  let wiki: any = null;
+  try {
+    const contextPromise = Promise.all([
+      fetchWebResults(query).catch(() => []),
+      fetchWikiSummary(query).catch(() => null),
+    ]);
+    const timeoutPromise = new Promise<[any[], any]>((resolve) =>
+      setTimeout(() => resolve([[], null]), 2200)
+    );
+    const [web, w] = await Promise.race([contextPromise, timeoutPromise]);
+    topSources = Array.isArray(web) ? web.slice(0, 5) : [];
+    wiki = w;
+  } catch {}
+
   const contextLines: string[] = [];
   if (wiki?.extract) {
     contextLines.push(`Wikipedia (${wiki.title}): ${wiki.extract}`);
@@ -610,78 +630,12 @@ async function generateAiAnswer(
     { role: 'user', content: query },
   ];
 
-  // 1. Groq (ultra fast, primary — try live model discovery + reliable defaults)
-  const groqKey = (process.env.GROQ_API_KEY || '').trim();
   const providerErrors: string[] = [];
-  if (groqKey) {
-    let groqModels = ['llama-3.3-70b-versatile', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant'];
-    try {
-      const mRes = await fetch('https://api.groq.com/openai/v1/models', {
-        headers: { Authorization: `Bearer ${groqKey}` },
-      });
-      if (mRes.ok) {
-        const mData: any = await mRes.json();
-        const available = (mData?.data || [])
-          .map((m: any) => String(m?.id || ''))
-          .filter((id: string) => id && !id.includes('whisper') && !id.includes('guard') && !id.includes('tts'));
-        if (available.length > 0) {
-          const preferred = available.filter((id: string) =>
-            /llama-3\.3|gpt-oss|llama-4|qwen|gemma|llama-3\.1/i.test(id)
-          );
-          groqModels = Array.from(new Set([...preferred, ...available])).slice(0, 4);
-        }
-      } else {
-        providerErrors.push(`groq_models:${mRes.status}`);
-      }
-    } catch {}
-    for (const model of groqModels) {
-      try {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${groqKey}`,
-          },
-          body: JSON.stringify({
-            model,
-            messages,
-            temperature: 0.4,
-            max_tokens: 700,
-          }),
-        });
-        if (res.ok) {
-          const data: any = await res.json();
-          const text = data?.choices?.[0]?.message?.content?.trim();
-          if (text) return { answer: text, provider: `groq:${model}`, sources: topSources };
-        } else {
-          providerErrors.push(`groq:${res.status}`);
-        }
-      } catch (e) {
-        providerErrors.push(`groq_err`);
-      }
-    }
-  }
 
-  // 2. Google Gemini API (fallback #1 — live model list + current Flash models)
+  // 1. Google Gemini API first (fast direct call — no slow /models round-trip!)
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (geminiKey) {
-    let geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
-    try {
-      const mRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(geminiKey)}`
-      );
-      if (mRes.ok) {
-        const mData: any = await mRes.json();
-        const found = (mData?.models || [])
-          .filter((m: any) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
-          .map((m: any) => String(m?.name || '').replace(/^models\//, ''))
-          .filter((n: string) => n && /flash/i.test(n) && !/image|tts|audio|exp/i.test(n));
-        if (found.length > 0) geminiModels = found.slice(0, 3);
-      } else {
-        providerErrors.push(`gemini_models:${mRes.status}`);
-      }
-    } catch {}
-    for (const model of geminiModels) {
+    for (const model of ['gemini-flash-lite-latest', 'gemini-2.5-flash']) {
       try {
         const contents = [
           ...history.slice(-6).map((m) => ({
@@ -690,7 +644,7 @@ async function generateAiAnswer(
           })),
           { role: 'user', parts: [{ text: query }] },
         ];
-        const res = await fetch(
+        const res = await fetchWithTimeout(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
           {
             method: 'POST',
@@ -698,9 +652,10 @@ async function generateAiAnswer(
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents,
-              generationConfig: { temperature: 0.4, maxOutputTokens: 700 },
+              generationConfig: { temperature: 0.4, maxOutputTokens: 650 },
             }),
-          }
+          },
+          4500
         );
         if (res.ok) {
           const data: any = await res.json();
@@ -713,38 +668,70 @@ async function generateAiAnswer(
           providerErrors.push(`gemini:${res.status}`);
         }
       } catch {
-        providerErrors.push('gemini_err');
+        providerErrors.push('gemini_timeout');
       }
     }
   }
 
-  // 3. OpenRouter :free models (fallback #2 — live 2026 free models + openrouter/free router)
+  // 2. Groq (ultra-fast fallback #1 — direct call)
+  const groqKey = (process.env.GROQ_API_KEY || '').trim();
+  if (groqKey) {
+    for (const model of ['llama-3.3-70b-versatile', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant']) {
+      try {
+        const res = await fetchWithTimeout(
+          'https://api.groq.com/openai/v1/chat/completions',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${groqKey}`,
+            },
+            body: JSON.stringify({
+              model,
+              messages,
+              temperature: 0.4,
+              max_tokens: 650,
+            }),
+          },
+          4000
+        );
+        if (res.ok) {
+          const data: any = await res.json();
+          const text = data?.choices?.[0]?.message?.content?.trim();
+          if (text) return { answer: text, provider: `groq:${model}`, sources: topSources };
+        } else {
+          providerErrors.push(`groq:${res.status}`);
+        }
+      } catch {
+        providerErrors.push('groq_timeout');
+      }
+    }
+  }
+
+  // 3. OpenRouter :free router fallback #2
   const orKey = (process.env.OPENROUTER_API_KEY || '').trim();
   if (orKey) {
-    const orModels = [
-      'openrouter/free',
-      'google/gemma-4-31b-it:free',
-      'google/gemma-4-26b-a4b-it:free',
-      'nvidia/nemotron-3.5-lightning:free',
-      'z-ai/glm-5.3:free',
-    ];
-    for (const model of orModels) {
+    for (const model of ['openrouter/free', 'google/gemma-4-31b-it:free']) {
       try {
-        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${orKey}`,
-            'HTTP-Referer': 'https://www.shinzi.online',
-            'X-Title': 'Shinzi Search',
+        const res = await fetchWithTimeout(
+          'https://openrouter.ai/api/v1/chat/completions',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${orKey}`,
+              'HTTP-Referer': 'https://www.shinzi.online',
+              'X-Title': 'Shinzi Search',
+            },
+            body: JSON.stringify({
+              model,
+              messages,
+              temperature: 0.4,
+              max_tokens: 650,
+            }),
           },
-          body: JSON.stringify({
-            model,
-            messages,
-            temperature: 0.4,
-            max_tokens: 700,
-          }),
-        });
+          5000
+        );
         if (res.ok) {
           const data: any = await res.json();
           const text = data?.choices?.[0]?.message?.content?.trim();
@@ -753,7 +740,7 @@ async function generateAiAnswer(
           providerErrors.push(`or:${res.status}`);
         }
       } catch {
-        providerErrors.push('or_err');
+        providerErrors.push('or_timeout');
       }
     }
   }
