@@ -193,18 +193,20 @@ async function fetchWebResults(query: string) {
     }
   };
 
-  // Primary: Bing Web Search HTML — fetch 3 pages in parallel for 20-30+ real organic results
+  // Primary: Bing Web Search HTML with SafeSearch strict (returns clean organic b_algo results)
   try {
-    const pageOffsets = [1, 11, 21];
     const pages = await Promise.all(
-      pageOffsets.map((first) =>
-        fetch(`https://www.bing.com/search?q=${encodeURIComponent(query)}&first=${first}&count=10`, {
-          headers: {
-            'User-Agent': UA,
-            Accept: 'text/html,application/xhtml+xml',
-            'Accept-Language': 'en-US,en;q=0.9',
-          },
-        })
+      [1, 11].map((first) =>
+        fetch(
+          `https://www.bing.com/search?q=${encodeURIComponent(query)}&first=${first}&count=10&adlt=strict&setlang=en`,
+          {
+            headers: {
+              'User-Agent': UA,
+              Accept: 'text/html,application/xhtml+xml',
+              'Accept-Language': 'en-US,en;q=0.9',
+            },
+          }
+        )
           .then((r) => (r.ok ? r.text() : ''))
           .catch(() => '')
       )
@@ -213,6 +215,49 @@ async function fetchWebResults(query: string) {
       if (html) parseBingHtml(html);
     }
   } catch {}
+
+  // Supplement with Wikipedia Search & Google News RSS so All tab always has 20+ clean, relevant web links
+  if (results.length < 22) {
+    const [wikiExtra, newsExtra] = await Promise.all([
+      fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=6&format=json`,
+        { headers: { 'User-Agent': 'ShinziSearch/1.0' } }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetchNewsResults(query).catch(() => []),
+    ]);
+
+    const wikiHits = (wikiExtra as any)?.query?.search || [];
+    for (const hit of wikiHits) {
+      if (results.length >= 26) break;
+      const title = decodeHtml(hit?.title || '');
+      if (!title) continue;
+      const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, '_'))}`;
+      if (seen.has(url)) continue;
+      seen.add(url);
+      results.push({
+        title: `${title} - Wikipedia`,
+        url,
+        domain: 'en.wikipedia.org',
+        snippet: decodeHtml(hit?.snippet || ''),
+        favicon: 'https://www.google.com/s2/favicons?domain=en.wikipedia.org&sz=64',
+      });
+    }
+
+    for (const n of newsExtra.slice(0, 6)) {
+      if (results.length >= 28) break;
+      if (!n?.url || seen.has(n.url)) continue;
+      seen.add(n.url);
+      results.push({
+        title: n.title,
+        url: n.url,
+        domain: n.source || getDomain(n.url) || 'News',
+        snippet: n.published ? `Published ${n.published}` : '',
+        favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(getDomain(n.url) || 'news.google.com')}&sz=64`,
+      });
+    }
+  }
 
   // Fallback: DuckDuckGo HTML if Bing returned empty
   if (results.length === 0) {
@@ -565,10 +610,31 @@ async function generateAiAnswer(
     { role: 'user', content: query },
   ];
 
-  // 1. Groq (ultra fast, primary)
-  const groqKey = process.env.GROQ_API_KEY;
+  // 1. Groq (ultra fast, primary — try live model discovery + reliable defaults)
+  const groqKey = (process.env.GROQ_API_KEY || '').trim();
+  const providerErrors: string[] = [];
   if (groqKey) {
-    for (const model of ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant']) {
+    let groqModels = ['llama-3.3-70b-versatile', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant'];
+    try {
+      const mRes = await fetch('https://api.groq.com/openai/v1/models', {
+        headers: { Authorization: `Bearer ${groqKey}` },
+      });
+      if (mRes.ok) {
+        const mData: any = await mRes.json();
+        const available = (mData?.data || [])
+          .map((m: any) => String(m?.id || ''))
+          .filter((id: string) => id && !id.includes('whisper') && !id.includes('guard') && !id.includes('tts'));
+        if (available.length > 0) {
+          const preferred = available.filter((id: string) =>
+            /llama-3\.3|gpt-oss|llama-4|qwen|gemma|llama-3\.1/i.test(id)
+          );
+          groqModels = Array.from(new Set([...preferred, ...available])).slice(0, 4);
+        }
+      } else {
+        providerErrors.push(`groq_models:${mRes.status}`);
+      }
+    } catch {}
+    for (const model of groqModels) {
       try {
         const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
@@ -586,16 +652,36 @@ async function generateAiAnswer(
         if (res.ok) {
           const data: any = await res.json();
           const text = data?.choices?.[0]?.message?.content?.trim();
-          if (text) return { answer: text, provider: 'groq', sources: topSources };
+          if (text) return { answer: text, provider: `groq:${model}`, sources: topSources };
+        } else {
+          providerErrors.push(`groq:${res.status}`);
         }
-      } catch {}
+      } catch (e) {
+        providerErrors.push(`groq_err`);
+      }
     }
   }
 
-  // 2. Google Gemini API (fallback #1)
-  const geminiKey = process.env.GEMINI_API_KEY;
+  // 2. Google Gemini API (fallback #1 — live model list + current Flash models)
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (geminiKey) {
-    for (const model of ['gemini-2.0-flash', 'gemini-1.5-flash']) {
+    let geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
+    try {
+      const mRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(geminiKey)}`
+      );
+      if (mRes.ok) {
+        const mData: any = await mRes.json();
+        const found = (mData?.models || [])
+          .filter((m: any) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+          .map((m: any) => String(m?.name || '').replace(/^models\//, ''))
+          .filter((n: string) => n && /flash/i.test(n) && !/image|tts|audio|exp/i.test(n));
+        if (found.length > 0) geminiModels = found.slice(0, 3);
+      } else {
+        providerErrors.push(`gemini_models:${mRes.status}`);
+      }
+    } catch {}
+    for (const model of geminiModels) {
       try {
         const contents = [
           ...history.slice(-6).map((m) => ({
@@ -622,20 +708,27 @@ async function generateAiAnswer(
             ?.map((p: any) => p?.text || '')
             .join('')
             .trim();
-          if (text) return { answer: text, provider: 'gemini', sources: topSources };
+          if (text) return { answer: text, provider: `gemini:${model}`, sources: topSources };
+        } else {
+          providerErrors.push(`gemini:${res.status}`);
         }
-      } catch {}
+      } catch {
+        providerErrors.push('gemini_err');
+      }
     }
   }
 
-  // 3. OpenRouter :free models (fallback #2)
-  const orKey = process.env.OPENROUTER_API_KEY;
+  // 3. OpenRouter :free models (fallback #2 — live 2026 free models + openrouter/free router)
+  const orKey = (process.env.OPENROUTER_API_KEY || '').trim();
   if (orKey) {
-    for (const model of [
-      'meta-llama/llama-3.3-70b-instruct:free',
-      'google/gemma-3-27b-it:free',
-      'deepseek/deepseek-chat-v3-0324:free',
-    ]) {
+    const orModels = [
+      'openrouter/free',
+      'google/gemma-4-31b-it:free',
+      'google/gemma-4-26b-a4b-it:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'z-ai/glm-5.3:free',
+    ];
+    for (const model of orModels) {
       try {
         const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
           method: 'POST',
@@ -655,15 +748,19 @@ async function generateAiAnswer(
         if (res.ok) {
           const data: any = await res.json();
           const text = data?.choices?.[0]?.message?.content?.trim();
-          if (text) return { answer: text, provider: 'openrouter', sources: topSources };
+          if (text) return { answer: text, provider: `openrouter:${model}`, sources: topSources };
+        } else {
+          providerErrors.push(`or:${res.status}`);
         }
-      } catch {}
+      } catch {
+        providerErrors.push('or_err');
+      }
     }
   }
 
   throw new Error(
     groqKey || geminiKey || orKey
-      ? 'Shinzi AI is busy right now. Please try again in a moment.'
+      ? `Shinzi AI is busy right now (${providerErrors.slice(0, 4).join(', ')}). Please try again.`
       : 'No AI API key configured on server.'
   );
 }
