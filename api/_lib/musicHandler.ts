@@ -52,8 +52,17 @@ function parseDurationSeconds(durText: string): number {
 
 function bestThumb(thumbnails: any[]): string {
   if (!Array.isArray(thumbnails) || thumbnails.length === 0) return '';
-  const url = thumbnails[thumbnails.length - 1]?.url || thumbnails[0]?.url || '';
-  return url.startsWith('//') ? `https:${url}` : url;
+  let url = thumbnails[thumbnails.length - 1]?.url || thumbnails[0]?.url || '';
+  if (url.startsWith('//')) url = `https:${url}`;
+  // Upgrade tiny YouTube Music thumbnail sizes (e.g. w120-h120 / s120) to sharp HD 544x544
+  if (url.includes('googleusercontent.com') || url.includes('ggpht.com')) {
+    url = url
+      .replace(/=w\d+-h\d+[^&?]*/i, '=w544-h544-l90-rj')
+      .replace(/=s\d+[^&?]*/i, '=s544-c');
+  } else if (url.includes('ytimg.com/vi/') && (url.includes('/default.jpg') || url.includes('/mqdefault.jpg'))) {
+    url = url.replace(/\/(default|mqdefault)\.jpg/, '/hqdefault.jpg');
+  }
+  return url;
 }
 
 function extractSongsFromItems(items: any[], forceIsVideo = false): any[] {

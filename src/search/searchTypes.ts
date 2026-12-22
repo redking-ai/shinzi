@@ -1,6 +1,26 @@
-export type SearchResultTab = 'all' | 'images' | 'videos' | 'shorts' | 'news';
+export type SearchResultTab = 'ai' | 'all' | 'images' | 'videos' | 'shorts' | 'news';
 export type SearchViewMode = 'home' | 'results' | 'webpage' | 'tabs' | 'history' | 'bookmarks';
 export type TabSwitcherSection = 'normal' | 'groups' | 'hide';
+
+export const TAB_GROUP_COLORS = [
+  '#dadce0', // grey
+  '#8ab4f8', // blue
+  '#f28b82', // red
+  '#fdd663', // yellow
+  '#81c995', // green
+  '#ff8bcb', // pink
+  '#c58af9', // purple
+  '#78d9ec', // cyan
+  '#fcad70', // orange
+];
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  sources?: WebResult[];
+  provider?: string;
+}
 
 export interface SearchTab {
   id: string;
@@ -18,6 +38,7 @@ export interface SearchTab {
 export interface SearchTabGroup {
   id: string;
   name: string;
+  color: string;
   createdAt: number;
 }
 
@@ -123,4 +144,37 @@ export function getFaviconForUrl(urlStr?: string): string {
 
 export function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+// Major sites that send X-Frame-Options / frame-ancestors blocking iframes
+const IFRAME_BLOCKED_DOMAINS = [
+  'youtube.com',
+  'youtu.be',
+  'instagram.com',
+  'discord.com',
+  'discordapp.com',
+  'facebook.com',
+  'fb.com',
+  'x.com',
+  'twitter.com',
+  'google.com',
+  'github.com',
+  'reddit.com',
+  'netflix.com',
+  'twitch.tv',
+  'tiktok.com',
+  'threads.net',
+  'whatsapp.com',
+  'linkedin.com',
+  'spotify.com',
+  'store.steampowered.com',
+  'amazon.in',
+  'amazon.com',
+  'flipkart.com',
+];
+
+export function isLikelyIframeBlocked(urlStr?: string): boolean {
+  const domain = getDomainLabel(urlStr).toLowerCase();
+  if (!domain) return false;
+  return IFRAME_BLOCKED_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
 }

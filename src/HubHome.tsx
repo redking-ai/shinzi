@@ -258,7 +258,7 @@ export default function HubHome({ userName, onNavigate }: HubHomeProps) {
             <button
               type="button"
               className="sh-hub-item-btn"
-              onClick={() => showToast('Search tool coming soon')}
+              onClick={() => onNavigate('search')}
             >
               <div className="sh-hub-glass-circle tool">
                 <Search size={24} />

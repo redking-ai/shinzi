@@ -6,6 +6,7 @@ import {
   Bookmark,
   BookmarkCheck,
   Clock,
+  Copy,
   ExternalLink,
   FolderPlus,
   Globe,
@@ -19,7 +20,9 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Send,
   Share2,
+  Sparkles,
   Star,
   Trash2,
   Upload,
@@ -27,11 +30,15 @@ import {
 } from 'lucide-react';
 import { pickNextWallpaper } from '../HubHome';
 import { useDriveStore } from '../driveStore';
+import { downloadToDevice } from '../downloadHelper';
 import {
   getDomainLabel,
   getFaviconForUrl,
+  isLikelyIframeBlocked,
   looksLikeUrl,
   makeId,
+  TAB_GROUP_COLORS,
+  type AiChatMessage,
   type ImageResult,
   type NewsResult,
   type SearchBookmark,
@@ -43,6 +50,7 @@ import {
   type TabSwitcherSection,
   type VideoResult,
   type WebApiPayload,
+  type WebResult,
 } from './searchTypes';
 import './ShinziSearch.css';
 
@@ -59,6 +67,55 @@ function SpyIcon({ size = 20 }: { size?: number }) {
   );
 }
 
+// Render lightweight markdown (**bold**, bullet lines, paragraphs) cleanly
+function renderAiText(raw: string) {
+  const lines = String(raw || '').split('\n');
+  const blocks: JSX.Element[] = [];
+  let bullets: string[] = [];
+
+  const renderInline = (text: string) => {
+    const parts = text.split(/(\*\*[^*]+\*\*)/g);
+    return parts.map((p, i) =>
+      p.startsWith('**') && p.endsWith('**') ? (
+        <strong key={i}>{p.slice(2, -2)}</strong>
+      ) : (
+        <span key={i}>{p}</span>
+      )
+    );
+  };
+
+  const flushBullets = () => {
+    if (bullets.length > 0) {
+      blocks.push(
+        <ul key={`ul_${blocks.length}`}>
+          {bullets.map((b, i) => (
+            <li key={i}>{renderInline(b)}</li>
+          ))}
+        </ul>
+      );
+      bullets = [];
+    }
+  };
+
+  lines.forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushBullets();
+      return;
+    }
+    if (/^[-*•]\s+/.test(trimmed)) {
+      bullets.push(trimmed.replace(/^[-*•]\s+/, ''));
+    } else if (/^\d+\.\s+/.test(trimmed)) {
+      bullets.push(trimmed.replace(/^\d+\.\s+/, ''));
+    } else {
+      flushBullets();
+      blocks.push(<p key={`p_${blocks.length}`}>{renderInline(trimmed)}</p>);
+    }
+  });
+  flushBullets();
+  return blocks;
+}
+
 // Persistent storage keys (Shinzi Hide tabs are NEVER stored here!)
 const TABS_KEY = 'shinzi_search_tabs_v1';
 const GROUPS_KEY = 'shinzi_search_groups_v1';
@@ -73,14 +130,14 @@ const DEFAULT_SHORTCUT_SITES = [
   { title: 'Wikipedia', url: 'https://en.m.wikipedia.org' },
 ];
 
-function createEmptyTab(isHide = false): SearchTab {
+function createEmptyTab(isHide = false, groupId: string | null = null): SearchTab {
   return {
     id: makeId(isHide ? 'hide' : 'tab'),
     title: isHide ? 'Shinzi Hide' : 'New tab',
     mode: 'home',
     resultTab: 'all',
     isHide,
-    groupId: null,
+    groupId,
     updatedAt: Date.now(),
   };
 }
@@ -89,8 +146,7 @@ function readJson<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
-    return parsed as T;
+    return JSON.parse(raw) as T;
   } catch {
     return fallback;
   }
@@ -100,16 +156,21 @@ export default function ShinziSearch() {
   const drive = useDriveStore();
   const [wallpaperUrl] = useState<string>(() => pickNextWallpaper());
 
-  // Tabs (normal persisted, hide tabs in-memory ONLY)
   const [normalTabs, setNormalTabs] = useState<SearchTab[]>(() => {
     const saved = readJson<SearchTab[]>(TABS_KEY, []);
     if (Array.isArray(saved) && saved.length > 0) return saved;
     return [createEmptyTab(false)];
   });
   const [hideTabs, setHideTabs] = useState<SearchTab[]>([]);
-  const [groups, setGroups] = useState<SearchTabGroup[]>(() =>
-    readJson<SearchTabGroup[]>(GROUPS_KEY, [])
-  );
+  const [groups, setGroups] = useState<SearchTabGroup[]>(() => {
+    const saved = readJson<any[]>(GROUPS_KEY, []);
+    return Array.isArray(saved)
+      ? saved.map((g, i) => ({
+          ...g,
+          color: g.color || TAB_GROUP_COLORS[i % TAB_GROUP_COLORS.length],
+        }))
+      : [];
+  });
   const [history, setHistory] = useState<SearchHistoryEntry[]>(() =>
     readJson<SearchHistoryEntry[]>(HISTORY_KEY, [])
   );
@@ -141,9 +202,31 @@ export default function ShinziSearch() {
   const [loadedModes, setLoadedModes] = useState<Record<string, boolean>>({});
   const [searchError, setSearchError] = useState<string | null>(null);
 
-  // Detail sheets
+  // AI Overview & AI Mode state
+  const [aiOverviewLoading, setAiOverviewLoading] = useState(false);
+  const [aiOverviewText, setAiOverviewText] = useState('');
+  const [aiOverviewSources, setAiOverviewSources] = useState<WebResult[]>([]);
+  const [aiOverviewExpanded, setAiOverviewExpanded] = useState(false);
+  const [aiOverviewError, setAiOverviewError] = useState<string | null>(null);
+  const [aiOverviewQuery, setAiOverviewQuery] = useState('');
+
+  const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([]);
+  const [aiSending, setAiSending] = useState(false);
+  const [aiFollowup, setAiFollowup] = useState('');
+
+  // Detail sheets & Chrome-style Image Long-Press Menu (VID-20261222-WA0001)
   const [selectedImage, setSelectedImage] = useState<ImageResult | null>(null);
   const [selectedVideo, setSelectedVideo] = useState<VideoResult | null>(null);
+  const [ctxImage, setCtxImage] = useState<ImageResult | null>(null);
+  const imgHoldTimerRef = useRef<any>(null);
+  const imgHeldRef = useRef(false);
+
+  // New Tab Group Modal (VID-20261222-WA0002)
+  const [groupModal, setGroupModal] = useState<{
+    tabIds: string[];
+    title: string;
+    color: string;
+  } | null>(null);
 
   // Three-dot menu & Voice & Lens
   const [showMenu, setShowMenu] = useState(false);
@@ -163,10 +246,11 @@ export default function ShinziSearch() {
   // Web viewer iframe reload key
   const [iframeKey, setIframeKey] = useState(0);
 
-  // Drag-and-drop tabs state
+  // Smooth drag-and-drop tabs state
   const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
-  const dragStartRef = useRef<{ id: string; x: number; y: number } | null>(null);
+  const [dragGhostPos, setDragGhostPos] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const dragStartRef = useRef<{ id: string; x: number; y: number; w: number; h: number; timer: any } | null>(null);
   const didDragTabRef = useRef(false);
 
   // Snackbar with Undo
@@ -179,29 +263,20 @@ export default function ShinziSearch() {
     snackTimerRef.current = setTimeout(() => setSnackbar(null), undo ? 4000 : 2400);
   };
 
-  // Persist normal state (NEVER persist hideTabs!)
   useEffect(() => {
-    try {
-      localStorage.setItem(TABS_KEY, JSON.stringify(normalTabs));
-    } catch {}
+    try { localStorage.setItem(TABS_KEY, JSON.stringify(normalTabs)); } catch {}
   }, [normalTabs]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
-    } catch {}
+    try { localStorage.setItem(GROUPS_KEY, JSON.stringify(groups)); } catch {}
   }, [groups]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 120)));
-    } catch {}
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 120))); } catch {}
   }, [history]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks.slice(0, 150)));
-    } catch {}
+    try { localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks.slice(0, 150))); } catch {}
   }, [bookmarks]);
 
   const activeTabs = isHideMode ? hideTabs : normalTabs;
@@ -209,7 +284,6 @@ export default function ShinziSearch() {
   const activeTab =
     activeTabs.find((t) => t.id === activeTabId) || activeTabs[0] || null;
 
-  // Notify App.tsx when HubSwitcherPill should show (ONLY on main New Tab screen!)
   useEffect(() => {
     const isMain =
       view === 'home' &&
@@ -219,13 +293,15 @@ export default function ShinziSearch() {
       !showVoice &&
       !lensPreview &&
       !selectedImage &&
-      !selectedVideo;
+      !selectedVideo &&
+      !ctxImage &&
+      !groupModal;
     window.dispatchEvent(
       new CustomEvent('shinzi:switcherContext', {
         detail: { area: 'search', isMain },
       })
     );
-  }, [view, showTyping, showMenu, showTabsMenu, showVoice, lensPreview, selectedImage, selectedVideo]);
+  }, [view, showTyping, showMenu, showTabsMenu, showVoice, lensPreview, selectedImage, selectedVideo, ctxImage, groupModal]);
 
   const updateTab = (id: string, patch: Partial<SearchTab>, hide = isHideMode) => {
     if (hide) {
@@ -236,7 +312,6 @@ export default function ShinziSearch() {
   };
 
   const recordHistory = (entry: Omit<SearchHistoryEntry, 'id' | 'timestamp'>, hide = isHideMode) => {
-    // Strictly never record history in Shinzi Hide mode
     if (hide) return;
     setHistory((prev) => {
       const key = entry.type === 'query' ? (entry.query || '').toLowerCase() : entry.url || '';
@@ -249,9 +324,100 @@ export default function ShinziSearch() {
     });
   };
 
+  // Call Shinzi AI backend (Groq -> Gemini -> OpenRouter :free fallback)
+  const fetchAiOverview = async (q: string) => {
+    const clean = q.trim();
+    if (!clean) return;
+    setAiOverviewQuery(clean);
+    setAiOverviewLoading(true);
+    setAiOverviewError(null);
+    setAiOverviewText('');
+    setAiOverviewSources([]);
+    setAiOverviewExpanded(false);
+    try {
+      const res = await fetch('/api/search?mode=ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok || !data?.answer) {
+        throw new Error(data?.error || 'Could not generate AI summary');
+      }
+      setAiOverviewText(data.answer);
+      setAiOverviewSources(Array.isArray(data.sources) ? data.sources : []);
+      setAiMessages([
+        { id: makeId('aiu'), role: 'user', content: clean },
+        {
+          id: makeId('aia'),
+          role: 'assistant',
+          content: data.answer,
+          sources: Array.isArray(data.sources) ? data.sources : [],
+          provider: data.provider,
+        },
+      ]);
+    } catch (err) {
+      setAiOverviewError(err instanceof Error ? err.message : 'AI unavailable right now');
+    } finally {
+      setAiOverviewLoading(false);
+    }
+  };
+
+  const sendAiFollowup = async (rawPrompt: string) => {
+    const prompt = rawPrompt.trim();
+    if (!prompt || aiSending) return;
+    const userMsg: AiChatMessage = { id: makeId('aiu'), role: 'user', content: prompt };
+    const nextHistory = [...aiMessages, userMsg];
+    setAiMessages(nextHistory);
+    setAiFollowup('');
+    setAiSending(true);
+    try {
+      const res = await fetch('/api/search?mode=ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          q: prompt,
+          history: aiMessages.map((m) => ({ role: m.role, content: m.content })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok || !data?.answer) {
+        throw new Error(data?.error || 'Could not generate reply');
+      }
+      setAiMessages((prev) => [
+        ...prev,
+        {
+          id: makeId('aia'),
+          role: 'assistant',
+          content: data.answer,
+          sources: Array.isArray(data.sources) ? data.sources : [],
+          provider: data.provider,
+        },
+      ]);
+    } catch (err) {
+      setAiMessages((prev) => [
+        ...prev,
+        {
+          id: makeId('aie'),
+          role: 'assistant',
+          content: err instanceof Error ? err.message : 'Shinzi AI is busy right now. Try again.',
+        },
+      ]);
+    } finally {
+      setAiSending(false);
+    }
+  };
+
   const fetchSearchMode = async (q: string, tab: SearchResultTab, force = false) => {
     const clean = q.trim();
     if (!clean) return;
+    if (tab === 'ai') {
+      if (force || aiOverviewQuery.toLowerCase() !== clean.toLowerCase() || (!aiOverviewText && !aiOverviewLoading)) {
+        void fetchAiOverview(clean);
+      }
+      return;
+    }
+
     const cacheKey = `${clean.toLowerCase()}__${tab}`;
     if (!force && loadedModes[cacheKey]) return;
 
@@ -266,7 +432,9 @@ export default function ShinziSearch() {
       const data = await res.json();
       if (tab === 'all') {
         setWebPayload(data);
-        if (Array.isArray(data.images)) setImagesData(data.images);
+        if (Array.isArray(data.images) && imagesData.length < data.images.length) {
+          setImagesData(data.images);
+        }
         if (Array.isArray(data.videos)) setVideosData(data.videos);
       } else if (tab === 'images') {
         setImagesData(Array.isArray(data.images) ? data.images : []);
@@ -289,7 +457,6 @@ export default function ShinziSearch() {
     }
   };
 
-  // Run autocomplete suggestions when typing
   useEffect(() => {
     if (!showTyping) return;
     const trimmed = inputValue.trim();
@@ -302,9 +469,7 @@ export default function ShinziSearch() {
         const res = await fetch(`/api/search?mode=suggest&q=${encodeURIComponent(trimmed)}`);
         if (res.ok) {
           const data = await res.json();
-          if (Array.isArray(data?.suggestions)) {
-            setSuggestions(data.suggestions);
-          }
+          if (Array.isArray(data?.suggestions)) setSuggestions(data.suggestions);
         }
       } catch {}
     }, 180);
@@ -312,26 +477,40 @@ export default function ShinziSearch() {
   }, [inputValue, showTyping]);
 
   useEffect(() => {
-    if (showTyping) {
-      setTimeout(() => typingInputRef.current?.focus(), 60);
-    }
+    if (showTyping) setTimeout(() => typingInputRef.current?.focus(), 60);
   }, [showTyping]);
 
-  const executeQueryOrUrl = (raw: string, targetTab: SearchResultTab = 'all') => {
-    const clean = raw.trim();
-    if (!clean) return;
+  // Open website via Chrome Custom Tabs on Android APK (fixes ERR_BLOCKED_BY_RESPONSE!), or in-app/clean card on Web
+  const openUrlInTab = async (url: string, title?: string) => {
+    const safeUrl = url.startsWith('http') ? url : `https://${url}`;
+    const domain = getDomainLabel(safeUrl);
+    const fav = getFaviconForUrl(safeUrl);
+    const displayTitle = title || domain || safeUrl;
+
     setShowTyping(false);
     setShowMenu(false);
+    setSelectedImage(null);
+    setSelectedVideo(null);
+    setCtxImage(null);
 
-    const directUrl = looksLikeUrl(clean);
-    if (directUrl) {
-      openUrlInTab(directUrl, getDomainLabel(directUrl));
-      return;
+    recordHistory({ type: 'site', title: displayTitle, url: safeUrl, domain, favicon: fav }, isHideMode);
+
+    // On native Android APK, use @capacitor/browser (Chrome Custom Tabs) when available — zero ERR_BLOCKED_BY_RESPONSE!
+    const cap = (window as any).Capacitor;
+    const isNative = Boolean(cap?.isNativePlatform?.());
+    if (isNative && cap?.Plugins?.Browser?.open) {
+      try {
+        await cap.Plugins.Browser.open({
+          url: safeUrl,
+          toolbarColor: '#141517',
+          presentationStyle: 'popover',
+        });
+        return;
+      } catch {}
     }
 
-    // Ensure an active tab exists
     let tabId = activeTab?.id;
-    let hide = isHideMode;
+    const hide = isHideMode;
     if (!tabId) {
       const nt = createEmptyTab(hide);
       tabId = nt.id;
@@ -344,7 +523,37 @@ export default function ShinziSearch() {
       }
     }
 
-    // Reset results cache for new query
+    updateTab(tabId, { title: displayTitle, mode: 'webpage', url: safeUrl, favicon: fav }, hide);
+    setView('webpage');
+    setIframeKey((k) => k + 1);
+  };
+
+  const executeQueryOrUrl = (raw: string, targetTab: SearchResultTab = 'all') => {
+    const clean = raw.trim();
+    if (!clean) return;
+    setShowTyping(false);
+    setShowMenu(false);
+
+    const directUrl = looksLikeUrl(clean);
+    if (directUrl) {
+      void openUrlInTab(directUrl, getDomainLabel(directUrl));
+      return;
+    }
+
+    let tabId = activeTab?.id;
+    const hide = isHideMode;
+    if (!tabId) {
+      const nt = createEmptyTab(hide);
+      tabId = nt.id;
+      if (hide) {
+        setHideTabs([nt]);
+        setActiveHideTabId(nt.id);
+      } else {
+        setNormalTabs([nt]);
+        setActiveNormalTabId(nt.id);
+      }
+    }
+
     if ((activeTab?.query || '').toLowerCase() !== clean.toLowerCase()) {
       setWebPayload(null);
       setImagesData([]);
@@ -352,6 +561,8 @@ export default function ShinziSearch() {
       setShortsData([]);
       setNewsData([]);
       setLoadedModes({});
+      setAiMessages([]);
+      void fetchAiOverview(clean);
     }
 
     updateTab(
@@ -371,54 +582,14 @@ export default function ShinziSearch() {
     void fetchSearchMode(clean, targetTab, true);
   };
 
-  const openUrlInTab = (url: string, title?: string) => {
-    const safeUrl = url.startsWith('http') ? url : `https://${url}`;
-    const domain = getDomainLabel(safeUrl);
-    const fav = getFaviconForUrl(safeUrl);
-    const displayTitle = title || domain || safeUrl;
-
-    setShowTyping(false);
-    setShowMenu(false);
-    setSelectedImage(null);
-    setSelectedVideo(null);
-
-    let tabId = activeTab?.id;
-    const hide = isHideMode;
-    if (!tabId) {
-      const nt = createEmptyTab(hide);
-      tabId = nt.id;
-      if (hide) {
-        setHideTabs([nt]);
-        setActiveHideTabId(nt.id);
-      } else {
-        setNormalTabs([nt]);
-        setActiveNormalTabId(nt.id);
-      }
-    }
-
-    updateTab(
-      tabId,
-      {
-        title: displayTitle,
-        mode: 'webpage',
-        url: safeUrl,
-        favicon: fav,
-      },
-      hide
-    );
-    recordHistory({ type: 'site', title: displayTitle, url: safeUrl, domain, favicon: fav }, hide);
-    setView('webpage');
-    setIframeKey((k) => k + 1);
-  };
-
   const switchToResultTab = (tab: SearchResultTab) => {
     if (!activeTab?.query) return;
     updateTab(activeTab.id, { resultTab: tab });
     void fetchSearchMode(activeTab.query, tab);
   };
 
-  const createNewTab = (hide = false, openNow = true) => {
-    const nt = createEmptyTab(hide);
+  const createNewTab = (hide = false, openNow = true, groupId: string | null = null) => {
+    const nt = createEmptyTab(hide, groupId);
     setShowMenu(false);
     setShowTabsMenu(false);
     if (hide) {
@@ -446,6 +617,9 @@ export default function ShinziSearch() {
     setView(tab.mode);
     if (tab.mode === 'results' && tab.query) {
       void fetchSearchMode(tab.query, tab.resultTab || 'all');
+      if (aiOverviewQuery.toLowerCase() !== tab.query.toLowerCase()) {
+        void fetchAiOverview(tab.query);
+      }
     }
   };
 
@@ -458,15 +632,11 @@ export default function ShinziSearch() {
     const remaining = list.filter((t) => t.id !== tab.id);
     if (hide) {
       setHideTabs(remaining);
-      if (activeHideTabId === tab.id) {
-        setActiveHideTabId(remaining[0]?.id || '');
-      }
+      if (activeHideTabId === tab.id) setActiveHideTabId(remaining[0]?.id || '');
     } else {
       const next = remaining.length > 0 ? remaining : [createEmptyTab(false)];
       setNormalTabs(next);
-      if (activeNormalTabId === tab.id) {
-        setActiveNormalTabId(next[0].id);
-      }
+      if (activeNormalTabId === tab.id) setActiveNormalTabId(next[0].id);
     }
 
     showSnack(`Closed ${tab.title || 'tab'}`, () => {
@@ -486,12 +656,14 @@ export default function ShinziSearch() {
     });
   };
 
-  const createGroupFromTabs = (tabAId: string, tabBId: string) => {
+  // Prompt New Tab Group modal when dropping one tab onto another (VID-20261222-WA0002)
+  const promptGroupForTabs = (tabAId: string, tabBId: string) => {
     if (tabAId === tabBId) return;
     const tabA = normalTabs.find((t) => t.id === tabAId);
     const tabB = normalTabs.find((t) => t.id === tabBId);
     if (!tabA || !tabB) return;
 
+    // If either already belongs to a group, add directly!
     const existingGroupId = tabB.groupId || tabA.groupId;
     if (existingGroupId) {
       setNormalTabs((prev) =>
@@ -503,17 +675,31 @@ export default function ShinziSearch() {
       return;
     }
 
+    setGroupModal({
+      tabIds: [tabAId, tabBId],
+      title: '2 tabs',
+      color: TAB_GROUP_COLORS[groups.length % TAB_GROUP_COLORS.length],
+    });
+  };
+
+  const confirmCreateGroupModal = () => {
+    if (!groupModal) return;
+    const name = groupModal.title.trim() || `${groupModal.tabIds.length} tabs`;
     const gId = makeId('grp');
     const newGroup: SearchTabGroup = {
       id: gId,
-      name: `Group ${groups.length + 1}`,
+      name,
+      color: groupModal.color,
       createdAt: Date.now(),
     };
     setGroups((prev) => [newGroup, ...prev]);
-    setNormalTabs((prev) =>
-      prev.map((t) => (t.id === tabAId || t.id === tabBId ? { ...t, groupId: gId } : t))
-    );
-    showSnack(`Created "${newGroup.name}"`);
+    if (groupModal.tabIds.length > 0) {
+      setNormalTabs((prev) =>
+        prev.map((t) => (groupModal.tabIds.includes(t.id) ? { ...t, groupId: gId } : t))
+      );
+    }
+    setGroupModal(null);
+    showSnack(`Created "${name}"`);
   };
 
   const addActiveTabToNewGroup = () => {
@@ -523,15 +709,11 @@ export default function ShinziSearch() {
       showSnack('Switch to a normal tab to group');
       return;
     }
-    const gId = makeId('grp');
-    const newGroup: SearchTabGroup = {
-      id: gId,
-      name: `Group ${groups.length + 1}`,
-      createdAt: Date.now(),
-    };
-    setGroups((prev) => [newGroup, ...prev]);
-    updateTab(activeTab.id, { groupId: gId }, false);
-    showSnack(`Added to "${newGroup.name}"`);
+    setGroupModal({
+      tabIds: [activeTab.id],
+      title: `Group ${groups.length + 1}`,
+      color: TAB_GROUP_COLORS[groups.length % TAB_GROUP_COLORS.length],
+    });
   };
 
   const deleteBrowsingData = () => {
@@ -542,8 +724,7 @@ export default function ShinziSearch() {
     showSnack('Cleared browsing history');
   };
 
-  const isBookmarked = (url?: string) =>
-    Boolean(url && bookmarks.some((b) => b.url === url));
+  const isBookmarked = (url?: string) => Boolean(url && bookmarks.some((b) => b.url === url));
 
   const toggleBookmark = (item: {
     title: string;
@@ -576,15 +757,85 @@ export default function ShinziSearch() {
         return;
       }
       await navigator.clipboard?.writeText(url);
-      showSnack('Link copied');
+      showSnack('Copied');
     } catch {}
   };
 
-  // ========== VOICE SEARCH (205300 & 205243) ==========
-  const stopVoice = () => {
+  // Image long-press helpers (VID-20261222-WA0001)
+  const startImageHold = (img: ImageResult) => {
+    imgHeldRef.current = false;
+    if (imgHoldTimerRef.current) clearTimeout(imgHoldTimerRef.current);
+    imgHoldTimerRef.current = setTimeout(() => {
+      imgHeldRef.current = true;
+      setCtxImage(img);
+    }, 420);
+  };
+
+  const cancelImageHold = () => {
+    if (imgHoldTimerRef.current) {
+      clearTimeout(imgHoldTimerRef.current);
+      imgHoldTimerRef.current = null;
+    }
+  };
+
+  const openImageInNewBgTab = (img: ImageResult) => {
+    const nt: SearchTab = {
+      id: makeId('tab'),
+      title: img.title || 'Image',
+      mode: 'webpage',
+      url: img.imageUrl,
+      favicon: img.thumbUrl,
+      isHide: isHideMode,
+      groupId: null,
+      updatedAt: Date.now(),
+    };
+    if (isHideMode) setHideTabs((prev) => [...prev, nt]);
+    else setNormalTabs((prev) => [...prev, nt]);
+    setCtxImage(null);
+    showSnack('Tab opened in background.');
+  };
+
+  const handleCopyImage = async (img: ImageResult) => {
+    setCtxImage(null);
     try {
-      recognitionRef.current?.stop();
+      if (navigator.clipboard && 'ClipboardItem' in window) {
+        const res = await fetch(img.thumbUrl);
+        const blob = await res.blob();
+        if (blob.type.startsWith('image/')) {
+          await navigator.clipboard.write([new (window as any).ClipboardItem({ [blob.type]: blob })]);
+          showSnack('Copied');
+          return;
+        }
+      }
     } catch {}
+    try {
+      await navigator.clipboard?.writeText(img.imageUrl);
+      showSnack('Copied');
+    } catch {
+      showSnack('Could not copy image');
+    }
+  };
+
+  const handleDownloadImage = async (img: ImageResult) => {
+    setCtxImage(null);
+    showSnack('Downloading image…');
+    const safeName = (img.title || 'shinzi_image')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .slice(0, 42);
+    const ok = await downloadToDevice(img.imageUrl, `${safeName}.jpg`);
+    showSnack(ok ? 'Image download started' : 'Could not download image');
+  };
+
+  const openImageInShinziLens = (img: ImageResult) => {
+    setCtxImage(null);
+    setLensFile(null);
+    setLensPreview(img.imageUrl);
+    setLensQuestion('');
+  };
+
+  // Voice Search
+  const stopVoice = () => {
+    try { recognitionRef.current?.stop(); } catch {}
     recognitionRef.current = null;
     setShowVoice(false);
   };
@@ -625,8 +876,7 @@ export default function ShinziSearch() {
           if (event.results[i].isFinal) finalText += piece;
           else interim += piece;
         }
-        const combined = (finalText || interim).trim();
-        setVoiceTranscript(combined);
+        setVoiceTranscript((finalText || interim).trim());
       };
       rec.onerror = (event: any) => {
         setVoiceStatus('error');
@@ -660,7 +910,7 @@ export default function ShinziSearch() {
     }
   };
 
-  // ========== LENS IMAGE SEARCH (WA0010) ==========
+  // Lens image picker
   const openLensPicker = () => {
     setShowTyping(false);
     setShowMenu(false);
@@ -668,10 +918,8 @@ export default function ShinziSearch() {
   };
 
   const closeLens = () => {
-    if (lensPreview) {
-      try {
-        URL.revokeObjectURL(lensPreview);
-      } catch {}
+    if (lensPreview && lensPreview.startsWith('blob:')) {
+      try { URL.revokeObjectURL(lensPreview); } catch {}
     }
     setLensFile(null);
     setLensPreview(null);
@@ -697,7 +945,6 @@ export default function ShinziSearch() {
     }
   };
 
-  // ========== RECENT SITES & TABS ==========
   const recentSites = useMemo(() => {
     const sites = history.filter((h) => h.type === 'site' && h.url);
     const seen = new Set<string>();
@@ -730,19 +977,40 @@ export default function ShinziSearch() {
     [normalTabs]
   );
 
-  // Filtered tabs for Tab Switcher
-  const filteredNormalTabs = useMemo(() => {
+  // Build main Tabs Grid items (ungrouped tabs + colored Group cards right inside main grid!)
+  const mainGridEntries = useMemo(() => {
     const q = tabSearch.trim().toLowerCase();
-    return normalTabs.filter((t) => {
-      if (expandedGroupId && t.groupId !== expandedGroupId) return false;
-      if (!q) return true;
-      return (
-        (t.title || '').toLowerCase().includes(q) ||
-        (t.query || '').toLowerCase().includes(q) ||
-        (t.url || '').toLowerCase().includes(q)
-      );
-    });
-  }, [normalTabs, tabSearch, expandedGroupId]);
+    const matchTab = (t: SearchTab) =>
+      !q ||
+      (t.title || '').toLowerCase().includes(q) ||
+      (t.query || '').toLowerCase().includes(q) ||
+      (t.url || '').toLowerCase().includes(q);
+
+    if (expandedGroupId) {
+      return normalTabs
+        .filter((t) => t.groupId === expandedGroupId && matchTab(t))
+        .map((t) => ({ kind: 'tab' as const, tab: t }));
+    }
+
+    const entries: ({ kind: 'tab'; tab: SearchTab } | { kind: 'group'; group: SearchTabGroup; tabs: SearchTab[] })[] = [];
+    const seenGroups = new Set<string>();
+    for (const tab of normalTabs) {
+      if (tab.groupId) {
+        if (seenGroups.has(tab.groupId)) continue;
+        const grp = groups.find((g) => g.id === tab.groupId);
+        if (grp) {
+          seenGroups.add(grp.id);
+          const gTabs = normalTabs.filter((x) => x.groupId === grp.id);
+          if (!q || grp.name.toLowerCase().includes(q) || gTabs.some(matchTab)) {
+            entries.push({ kind: 'group', group: grp, tabs: gTabs });
+          }
+          continue;
+        }
+      }
+      if (matchTab(tab)) entries.push({ kind: 'tab', tab });
+    }
+    return entries;
+  }, [normalTabs, groups, tabSearch, expandedGroupId]);
 
   const filteredHideTabs = useMemo(() => {
     const q = tabSearch.trim().toLowerCase();
@@ -755,42 +1023,59 @@ export default function ShinziSearch() {
     );
   }, [hideTabs, tabSearch]);
 
-  // Pointer drag handlers for Tab Cards (drag onto another tab to group, or reorder!)
+  // Smooth pointer drag & drop for Tab Cards (long-press 220ms lifts ghost card, drop on another tab -> New tab group modal!)
   const handleTabPointerDown = (e: React.PointerEvent, tab: SearchTab) => {
     if (tab.isHide || (e.target as HTMLElement).closest('button')) return;
-    dragStartRef.current = { id: tab.id, x: e.clientX, y: e.clientY };
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const timer = setTimeout(() => {
+      didDragTabRef.current = true;
+      setDragTabId(tab.id);
+      setDragGhostPos({ x: e.clientX, y: e.clientY, w: rect.width, h: rect.height });
+    }, 220);
+    dragStartRef.current = { id: tab.id, x: e.clientX, y: e.clientY, w: rect.width, h: rect.height, timer };
     didDragTabRef.current = false;
   };
 
   useEffect(() => {
     if (view !== 'tabs') return;
     const onMove = (e: PointerEvent) => {
-      if (!dragStartRef.current) return;
-      const dist = Math.hypot(
-        e.clientX - dragStartRef.current.x,
-        e.clientY - dragStartRef.current.y
-      );
-      if (dist > 18) {
-        didDragTabRef.current = true;
-        setDragTabId(dragStartRef.current.id);
+      const start = dragStartRef.current;
+      if (!start) return;
+      const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      if (!dragTabId && dist > 16) {
+        // User is scrolling vertically, cancel drag timer
+        clearTimeout(start.timer);
+        dragStartRef.current = null;
+        return;
+      }
+      if (dragTabId) {
+        e.preventDefault();
+        setDragGhostPos({ x: e.clientX, y: e.clientY, w: start.w, h: start.h });
         const el = document.elementFromPoint(e.clientX, e.clientY);
         const card = el?.closest('[data-tab-id]') as HTMLElement | null;
         const targetId = card?.getAttribute('data-tab-id') || null;
-        setDragOverTabId(targetId && targetId !== dragStartRef.current.id ? targetId : null);
+        setDragOverTabId(targetId && targetId !== dragTabId ? targetId : null);
       }
     };
     const onUp = () => {
-      if (dragStartRef.current && didDragTabRef.current && dragOverTabId) {
-        createGroupFromTabs(dragStartRef.current.id, dragOverTabId);
+      const start = dragStartRef.current;
+      if (start?.timer) clearTimeout(start.timer);
+      if (dragTabId && dragOverTabId) {
+        if (dragOverTabId.startsWith('group:')) {
+          const gId = dragOverTabId.replace('group:', '');
+          setNormalTabs((prev) => prev.map((t) => (t.id === dragTabId ? { ...t, groupId: gId } : t)));
+          showSnack('Added tab to group');
+        } else {
+          promptGroupForTabs(dragTabId, dragOverTabId);
+        }
       }
       dragStartRef.current = null;
       setDragTabId(null);
       setDragOverTabId(null);
-      setTimeout(() => {
-        didDragTabRef.current = false;
-      }, 60);
+      setDragGhostPos(null);
+      setTimeout(() => { didDragTabRef.current = false; }, 60);
     };
-    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     return () => {
@@ -798,14 +1083,15 @@ export default function ShinziSearch() {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [view, dragOverTabId, normalTabs, groups]);
+  }, [view, dragTabId, dragOverTabId, normalTabs, groups]);
 
+  const draggedTabObj = dragTabId ? normalTabs.find((t) => t.id === dragTabId) : null;
+  const activeGroupObj = expandedGroupId ? groups.find((g) => g.id === expandedGroupId) : null;
   const currentResultTab: SearchResultTab = activeTab?.resultTab || 'all';
   const totalBadgeCount = isHideMode ? hideTabs.length : normalTabs.length;
 
   return (
     <div className={`shs-root ${isHideMode ? 'hide-mode' : ''}`}>
-      {/* Hidden native image picker for Lens */}
       <input
         ref={lensInputRef}
         type="file"
@@ -815,7 +1101,7 @@ export default function ShinziSearch() {
           const f = e.target.files?.[0];
           e.target.value = '';
           if (!f) return;
-          if (lensPreview) {
+          if (lensPreview && lensPreview.startsWith('blob:')) {
             try { URL.revokeObjectURL(lensPreview); } catch {}
           }
           setLensFile(f);
@@ -823,27 +1109,21 @@ export default function ShinziSearch() {
         }}
       />
 
-      {/* ========== 1. NEW TAB HOME (WA0002) ========== */}
+      {/* ========== 1. NEW TAB HOME ========== */}
       {view === 'home' && (
         <div
           className="shs-home"
-          style={
-            isHideMode
-              ? undefined
-              : { backgroundImage: `url(${wallpaperUrl})` }
-          }
+          style={isHideMode ? undefined : { backgroundImage: `url(${wallpaperUrl})` }}
         >
           {!isHideMode && <div className="shs-home-scrim" />}
           <div className="shs-home-inner">
             <h1 className="shs-wordmark">{isHideMode ? 'Shinzi Hide' : 'Shinzi'}</h1>
-
             {isHideMode && (
               <div style={{ textAlign: 'center', color: '#9ca3af', fontSize: 13, marginTop: -12 }}>
-                Private tab • History & searches are never saved
+                Private tab • History &amp; searches are never saved
               </div>
             )}
 
-            {/* White Rounded Search Bar */}
             <div
               className="shs-home-pill"
               role="button"
@@ -853,11 +1133,7 @@ export default function ShinziSearch() {
                 setShowTyping(true);
               }}
             >
-              <img
-                src="/shinzi-mark.png"
-                alt="Shinzi"
-                className="shs-home-pill-logo"
-              />
+              <img src="/shinzi-mark.png" alt="Shinzi" className="shs-home-pill-logo" />
               <span className="shs-home-pill-text">Search Shinzi or type URL</span>
               <button
                 type="button"
@@ -883,7 +1159,6 @@ export default function ShinziSearch() {
               </button>
             </div>
 
-            {/* Recent Sites Card */}
             {!isHideMode && (
               <div className="shs-sites-card">
                 {recentSites.map((site) => (
@@ -891,7 +1166,7 @@ export default function ShinziSearch() {
                     key={site.url}
                     type="button"
                     className="shs-site-chip"
-                    onClick={() => openUrlInTab(site.url, site.title)}
+                    onClick={() => void openUrlInTab(site.url, site.title)}
                   >
                     <div className={`shs-site-chip-circle ${site.isShinzi ? 'shinzi-logo' : ''}`}>
                       <img
@@ -908,7 +1183,6 @@ export default function ShinziSearch() {
               </div>
             )}
 
-            {/* Recent Tabs Line-by-Line (NO random news feed) */}
             {!isHideMode && recentOpenedTabs.length > 0 && (
               <div className="shs-recent-tabs-card">
                 <div className="shs-section-head">
@@ -960,7 +1234,7 @@ export default function ShinziSearch() {
         </div>
       )}
 
-      {/* ========== 2. SEARCH RESULTS (WA0006/WA0007/WA0009) ========== */}
+      {/* ========== 2. SEARCH RESULTS + AI MODE ========== */}
       {view === 'results' && activeTab && (
         <div className="shs-results-wrap">
           <div className="shs-results-brand-row">
@@ -1010,20 +1284,16 @@ export default function ShinziSearch() {
             >
               <X size={18} />
             </button>
-            <button
-              type="button"
-              className="shs-icon-btn"
-              aria-label="Voice search"
-              onClick={startVoice}
-            >
+            <button type="button" className="shs-icon-btn" aria-label="Voice search" onClick={startVoice}>
               <Mic size={19} />
             </button>
           </div>
 
-          {/* Tabs Strip — NO AI Mode, NO Maps */}
+          {/* Category Tabs — AI Mode + All + Images + Videos + Short videos + News (no Maps) */}
           <div className="shs-tabs-strip">
             {(
               [
+                ['ai', 'AI Mode'],
                 ['all', 'All'],
                 ['images', 'Images'],
                 ['videos', 'Videos'],
@@ -1043,14 +1313,124 @@ export default function ShinziSearch() {
           </div>
 
           <div className="shs-results-scroll">
-            {loadingResults && (
+            {/* AI MODE TAB */}
+            {currentResultTab === 'ai' && (
+              <div className="shs-ai-mode-wrap">
+                {aiMessages.length === 0 && aiOverviewLoading && (
+                  <>
+                    <div className="shs-ai-user-bubble">{activeTab.query}</div>
+                    <div className="shs-ai-overview">
+                      <div className="shs-ai-head">
+                        <div className="shs-ai-head-left">
+                          <span className="shs-ai-spark"><Sparkles size={17} /></span>
+                          <span>Shinzi AI</span>
+                        </div>
+                        <span className="shs-ai-gen-label">Generating…</span>
+                      </div>
+                      <div className="shs-ai-shimmer"><i /><i /><i /></div>
+                    </div>
+                  </>
+                )}
+
+                {aiMessages.map((msg) =>
+                  msg.role === 'user' ? (
+                    <div key={msg.id} className="shs-ai-user-bubble">{msg.content}</div>
+                  ) : (
+                    <div key={msg.id} className="shs-ai-overview">
+                      <div className="shs-ai-head">
+                        <div className="shs-ai-head-left">
+                          <span className="shs-ai-spark"><Sparkles size={17} /></span>
+                          <span>Shinzi AI</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="shs-ai-foot-btn"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(msg.content);
+                            showSnack('Copied');
+                          }}
+                        >
+                          <Copy size={13} />
+                          Copy
+                        </button>
+                      </div>
+                      <div className="shs-ai-body">{renderAiText(msg.content)}</div>
+                      {msg.sources && msg.sources.length > 0 && (
+                        <div className="shs-ai-sources">
+                          {msg.sources.map((s) => (
+                            <button
+                              key={s.url}
+                              type="button"
+                              className="shs-ai-source-chip"
+                              onClick={() => void openUrlInTab(s.url, s.title)}
+                            >
+                              <img src={s.favicon || getFaviconForUrl(s.url)} alt="" />
+                              <span>{s.domain}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                )}
+
+                {aiSending && (
+                  <div className="shs-ai-overview">
+                    <div className="shs-ai-head">
+                      <div className="shs-ai-head-left">
+                        <span className="shs-ai-spark"><Sparkles size={17} /></span>
+                        <span>Shinzi AI</span>
+                      </div>
+                      <span className="shs-ai-gen-label">Generating…</span>
+                    </div>
+                    <div className="shs-ai-shimmer"><i /><i /><i /></div>
+                  </div>
+                )}
+
+                {!aiOverviewLoading && aiMessages.length === 0 && aiOverviewError && (
+                  <div className="shs-empty-state">
+                    <Sparkles size={34} color="#8ab4f8" />
+                    <h3>{aiOverviewError}</h3>
+                    <button
+                      type="button"
+                      className="shs-empty-btn"
+                      onClick={() => void fetchAiOverview(activeTab.query || '')}
+                    >
+                      Try again
+                    </button>
+                  </div>
+                )}
+
+                <form
+                  className="shs-ai-followup-bar"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendAiFollowup(aiFollowup);
+                  }}
+                >
+                  <input
+                    value={aiFollowup}
+                    placeholder="Ask a follow-up…"
+                    onChange={(e) => setAiFollowup(e.target.value)}
+                  />
+                  <button type="button" className="shs-icon-btn" onClick={startVoice} aria-label="Voice">
+                    <Mic size={18} />
+                  </button>
+                  <button type="submit" className="shs-ai-send-btn" disabled={aiSending} aria-label="Send">
+                    <Send size={16} />
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {currentResultTab !== 'ai' && loadingResults && (
               <div className="shs-loading">
                 <div className="shs-spin" />
                 <span>Searching Shinzi…</span>
               </div>
             )}
 
-            {!loadingResults && searchError && (
+            {currentResultTab !== 'ai' && !loadingResults && searchError && (
               <div className="shs-empty-state">
                 <Globe size={36} />
                 <h3>{searchError}</h3>
@@ -1064,21 +1444,86 @@ export default function ShinziSearch() {
               </div>
             )}
 
-            {/* ALL TAB */}
+            {/* ALL TAB (with AI Overview card at top!) */}
             {!loadingResults && !searchError && currentResultTab === 'all' && (
               <>
+                {(aiOverviewLoading || aiOverviewText) && (
+                  <div className="shs-ai-overview">
+                    <div className="shs-ai-head">
+                      <div className="shs-ai-head-left">
+                        <span className="shs-ai-spark"><Sparkles size={17} /></span>
+                        <span>AI Overview</span>
+                      </div>
+                      {aiOverviewLoading ? (
+                        <span className="shs-ai-gen-label">Generating…</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="shs-ai-foot-btn"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(aiOverviewText);
+                            showSnack('Copied');
+                          }}
+                        >
+                          <Copy size={12} />
+                          Copy
+                        </button>
+                      )}
+                    </div>
+
+                    {aiOverviewLoading ? (
+                      <div className="shs-ai-shimmer"><i /><i /><i /></div>
+                    ) : (
+                      <>
+                        <div className={`shs-ai-body ${aiOverviewExpanded ? '' : 'collapsed'}`}>
+                          {renderAiText(aiOverviewText)}
+                        </div>
+                        {aiOverviewSources.length > 0 && (
+                          <div className="shs-ai-sources">
+                            {aiOverviewSources.map((s) => (
+                              <button
+                                key={s.url}
+                                type="button"
+                                className="shs-ai-source-chip"
+                                onClick={() => void openUrlInTab(s.url, s.title)}
+                              >
+                                <img src={s.favicon || getFaviconForUrl(s.url)} alt="" />
+                                <span>{s.domain}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <div className="shs-ai-foot">
+                          <button
+                            type="button"
+                            className="shs-ai-expand-btn"
+                            onClick={() => setAiOverviewExpanded((v) => !v)}
+                          >
+                            {aiOverviewExpanded ? 'Show less' : 'Show more'}
+                          </button>
+                          <button
+                            type="button"
+                            className="shs-ai-foot-btn"
+                            onClick={() => switchToResultTab('ai')}
+                          >
+                            <Sparkles size={13} />
+                            AI Mode
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 {webPayload?.wiki && (
                   <button
                     type="button"
                     className="shs-wiki-card"
                     onClick={() =>
-                      webPayload.wiki?.url &&
-                      openUrlInTab(webPayload.wiki.url, webPayload.wiki.title)
+                      webPayload.wiki?.url && void openUrlInTab(webPayload.wiki.url, webPayload.wiki.title)
                     }
                   >
-                    {webPayload.wiki.thumbnail && (
-                      <img src={webPayload.wiki.thumbnail} alt="" />
-                    )}
+                    {webPayload.wiki.thumbnail && <img src={webPayload.wiki.thumbnail} alt="" />}
                     <div className="shs-wiki-body">
                       <h4>{webPayload.wiki.title}</h4>
                       <p>{webPayload.wiki.extract}</p>
@@ -1096,12 +1541,22 @@ export default function ShinziSearch() {
                       </button>
                     </div>
                     <div className="shs-inline-images">
-                      {imagesData.slice(0, 6).map((img) => (
+                      {imagesData.slice(0, 10).map((img) => (
                         <button
                           key={img.id}
                           type="button"
                           className="shs-inline-img-card"
-                          onClick={() => setSelectedImage(img)}
+                          onPointerDown={() => startImageHold(img)}
+                          onPointerUp={cancelImageHold}
+                          onPointerLeave={cancelImageHold}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setCtxImage(img);
+                          }}
+                          onClick={() => {
+                            if (imgHeldRef.current) return;
+                            setSelectedImage(img);
+                          }}
                         >
                           <img src={img.thumbUrl} alt="" loading="lazy" />
                           <span>{img.title}</span>
@@ -1116,7 +1571,7 @@ export default function ShinziSearch() {
                     key={`${item.url}_${idx}`}
                     type="button"
                     className="shs-web-card"
-                    onClick={() => openUrlInTab(item.url, item.title)}
+                    onClick={() => void openUrlInTab(item.url, item.title)}
                   >
                     <div className="shs-web-source">
                       <img
@@ -1145,7 +1600,7 @@ export default function ShinziSearch() {
                       </button>
                     </div>
                     <div className="shs-video-list">
-                      {videosData.slice(0, 4).map((v) => (
+                      {videosData.slice(0, 5).map((v) => (
                         <button
                           key={v.videoId}
                           type="button"
@@ -1199,7 +1654,7 @@ export default function ShinziSearch() {
               </>
             )}
 
-            {/* IMAGES TAB (WA0006) */}
+            {/* IMAGES TAB (50-64 results + Long-press Chrome menu!) */}
             {!loadingResults && !searchError && currentResultTab === 'images' && (
               <div className="shs-img-grid">
                 {imagesData.map((img) => {
@@ -1209,7 +1664,17 @@ export default function ShinziSearch() {
                       key={img.id}
                       type="button"
                       className="shs-img-card"
-                      onClick={() => setSelectedImage(img)}
+                      onPointerDown={() => startImageHold(img)}
+                      onPointerUp={cancelImageHold}
+                      onPointerLeave={cancelImageHold}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setCtxImage(img);
+                      }}
+                      onClick={() => {
+                        if (imgHeldRef.current) return;
+                        setSelectedImage(img);
+                      }}
                     >
                       <div className="shs-img-card-thumb">
                         <img src={img.thumbUrl} alt="" loading="lazy" />
@@ -1242,7 +1707,7 @@ export default function ShinziSearch() {
               </div>
             )}
 
-            {/* VIDEOS TAB (WA0007) */}
+            {/* VIDEOS TAB */}
             {!loadingResults && !searchError && currentResultTab === 'videos' && (
               <div className="shs-video-list">
                 {videosData.map((v) => (
@@ -1268,7 +1733,7 @@ export default function ShinziSearch() {
               </div>
             )}
 
-            {/* SHORT VIDEOS TAB (WA0009) */}
+            {/* SHORT VIDEOS TAB */}
             {!loadingResults && !searchError && currentResultTab === 'shorts' && (
               <div className="shs-shorts-grid">
                 {shortsData.map((v) => (
@@ -1300,7 +1765,7 @@ export default function ShinziSearch() {
                     key={`${n.url}_${idx}`}
                     type="button"
                     className="shs-web-card"
-                    onClick={() => openUrlInTab(n.url, n.title)}
+                    onClick={() => void openUrlInTab(n.url, n.title)}
                   >
                     <div className="shs-web-source">
                       <div className="shs-web-source-meta">
@@ -1319,7 +1784,7 @@ export default function ShinziSearch() {
         </div>
       )}
 
-      {/* ========== 3. IN-APP WEBPAGE VIEWER ========== */}
+      {/* ========== 3. IN-APP WEBPAGE VIEWER (with clean dark card for blocked sites!) ========== */}
       {view === 'webpage' && activeTab?.url && (
         <div className="shs-web-viewer">
           <div className="shs-address-bar">
@@ -1379,84 +1844,151 @@ export default function ShinziSearch() {
               <ExternalLink size={19} />
             </button>
           </div>
-          <div className="shs-iframe-wrap">
-            <iframe
-              key={iframeKey}
-              src={activeTab.url}
-              title={activeTab.title}
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-            />
-            <div className="shs-iframe-fallback">
-              <span>If this website blocks in-app view, open it directly:</span>
+
+          {isLikelyIframeBlocked(activeTab.url) ? (
+            <div className="shs-blocked-card-wrap">
+              <div className="shs-blocked-card-icon">
+                <img
+                  src={activeTab.favicon || getFaviconForUrl(activeTab.url)}
+                  alt=""
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = '/shinzi-mark.png';
+                  }}
+                />
+              </div>
+              <h3>{activeTab.title || getDomainLabel(activeTab.url)}</h3>
+              <p>
+                {getDomainLabel(activeTab.url)} blocks embedded browser previews for security. Open it directly in your browser (or inside Chrome Custom Tabs on the latest Shinzi APK).
+              </p>
               <button
                 type="button"
+                className="shs-empty-btn"
                 onClick={() => window.open(activeTab.url, '_blank', 'noopener,noreferrer')}
               >
-                Open
+                <ExternalLink size={17} />
+                Open Website
               </button>
             </div>
-          </div>
+          ) : (
+            <div className="shs-iframe-wrap">
+              <iframe
+                key={iframeKey}
+                src={activeTab.url}
+                title={activeTab.title}
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+              />
+              <div className="shs-iframe-fallback">
+                <span>If this website blocks in-app view, open it directly:</span>
+                <button
+                  type="button"
+                  onClick={() => window.open(activeTab.url, '_blank', 'noopener,noreferrer')}
+                >
+                  Open
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* ========== 4. TABS SWITCHER + GROUPS + SHINZI HIDE (WA0003/WA0004) ========== */}
+      {/* ========== 4. TABS SWITCHER + COLORED GROUP CARDS + SHINZI HIDE (VID-20261222-WA0002) ========== */}
       {view === 'tabs' && (
         <div className="shs-tabs-view">
-          <div className="shs-tabs-topbar">
-            <button
-              type="button"
-              className="shs-tabs-plus-btn"
-              aria-label="New tab"
-              onClick={() => createNewTab(tabSection === 'hide', true)}
-            >
-              <Plus size={22} />
-            </button>
-
-            <div className="shs-tabs-switcher-pill">
+          {expandedGroupId && activeGroupObj ? (
+            <div className="shs-group-detail-header">
               <button
                 type="button"
-                className={`shs-tabs-seg ${tabSection === 'normal' ? 'active' : ''}`}
-                aria-label="Open tabs"
-                onClick={() => {
-                  setTabSection('normal');
-                  setExpandedGroupId(null);
-                }}
+                className="shs-icon-btn"
+                aria-label="Back to all tabs"
+                onClick={() => setExpandedGroupId(null)}
               >
-                <span className="shs-tab-count-box">{normalTabs.length}</span>
+                <ArrowLeft size={21} />
+              </button>
+              <span className="shs-group-dot" style={{ background: activeGroupObj.color }} />
+              <strong>{activeGroupObj.name}</strong>
+              <button
+                type="button"
+                className="shs-icon-btn"
+                aria-label="New tab in group"
+                onClick={() => createNewTab(false, true, activeGroupObj.id)}
+              >
+                <Plus size={21} />
               </button>
               <button
                 type="button"
-                className={`shs-tabs-seg ${tabSection === 'groups' ? 'active' : ''}`}
-                aria-label="Tab groups"
+                className="shs-icon-btn"
+                aria-label="Ungroup"
                 onClick={() => {
-                  setTabSection('groups');
+                  setNormalTabs((prev) =>
+                    prev.map((t) =>
+                      t.groupId === activeGroupObj.id ? { ...t, groupId: null } : t
+                    )
+                  );
+                  setGroups((prev) => prev.filter((g) => g.id !== activeGroupObj.id));
                   setExpandedGroupId(null);
+                  showSnack('Ungrouped tabs');
                 }}
               >
-                <LayoutGrid size={20} />
-              </button>
-              <button
-                type="button"
-                className={`shs-tabs-seg ${tabSection === 'hide' ? 'active' : ''}`}
-                aria-label="Shinzi Hide"
-                onClick={() => {
-                  setTabSection('hide');
-                  setExpandedGroupId(null);
-                }}
-              >
-                <SpyIcon size={20} />
+                <Trash2 size={18} />
               </button>
             </div>
+          ) : (
+            <div className="shs-tabs-topbar">
+              <button
+                type="button"
+                className="shs-tabs-plus-btn"
+                aria-label="New tab"
+                onClick={() => createNewTab(tabSection === 'hide', true)}
+              >
+                <Plus size={22} />
+              </button>
 
-            <button
-              type="button"
-              className="shs-icon-btn"
-              aria-label="Tab options"
-              onClick={() => setShowTabsMenu(true)}
-            >
-              <MoreVertical size={20} />
-            </button>
-          </div>
+              <div className="shs-tabs-switcher-pill">
+                <button
+                  type="button"
+                  className={`shs-tabs-seg ${tabSection === 'normal' ? 'active' : ''}`}
+                  aria-label="Open tabs"
+                  onClick={() => {
+                    setTabSection('normal');
+                    setExpandedGroupId(null);
+                  }}
+                >
+                  <span className="shs-tab-count-box">{normalTabs.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`shs-tabs-seg ${tabSection === 'groups' ? 'active' : ''}`}
+                  aria-label="Tab groups"
+                  onClick={() => {
+                    setTabSection('groups');
+                    setExpandedGroupId(null);
+                  }}
+                >
+                  <LayoutGrid size={20} />
+                </button>
+                <button
+                  type="button"
+                  className={`shs-tabs-seg ${tabSection === 'hide' ? 'active' : ''}`}
+                  aria-label="Shinzi Hide"
+                  onClick={() => {
+                    setTabSection('hide');
+                    setExpandedGroupId(null);
+                  }}
+                >
+                  <SpyIcon size={20} />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="shs-icon-btn"
+                aria-label="Tab options"
+                onClick={() => setShowTabsMenu(true)}
+              >
+                <MoreVertical size={20} />
+              </button>
+            </div>
+          )}
 
           <div className="shs-tabs-search-input">
             <Search size={18} color="#9ca3af" />
@@ -1472,14 +2004,13 @@ export default function ShinziSearch() {
             )}
           </div>
 
-          {/* Groups View (WA0004) */}
           {tabSection === 'groups' ? (
             <div className="shs-groups-list">
               {groups.length === 0 ? (
                 <div className="shs-empty-state">
                   <LayoutGrid size={38} />
                   <h3>No tab groups yet</h3>
-                  <p>Drag one tab onto another tab in the tabs grid to create a group.</p>
+                  <p>Hold &amp; drag one tab onto another tab to create a colored group.</p>
                 </div>
               ) : (
                 groups.map((grp) => {
@@ -1496,17 +2027,15 @@ export default function ShinziSearch() {
                       <div className="shs-group-mosaic">
                         {[0, 1, 2, 3].map((i) => (
                           <div key={i} className="shs-group-mosaic-cell">
-                            {gTabs[i] && (
-                              <img
-                                src={gTabs[i].favicon || '/shinzi-mark.png'}
-                                alt=""
-                              />
-                            )}
+                            {gTabs[i] && <img src={gTabs[i].favicon || '/shinzi-mark.png'} alt="" />}
                           </div>
                         ))}
                       </div>
                       <div className="shs-group-card-info">
-                        <strong>{grp.name}</strong>
+                        <strong style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                          <span className="shs-group-dot" style={{ background: grp.color }} />
+                          {grp.name}
+                        </strong>
                         <span>{gTabs.length} tab{gTabs.length === 1 ? '' : 's'}</span>
                       </div>
                       <button
@@ -1545,91 +2074,181 @@ export default function ShinziSearch() {
             </div>
           ) : (
             <div className="shs-tabs-grid">
-              {expandedGroupId && (
-                <div className="shs-tab-drag-hint" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 4px 4px' }}>
-                  <span>
-                    Showing group: <strong>{groups.find((g) => g.id === expandedGroupId)?.name}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    style={{ background: 'none', border: 'none', color: '#93c5fd', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => setExpandedGroupId(null)}
-                  >
-                    Show all
-                  </button>
-                </div>
-              )}
-
-              {(tabSection === 'hide' ? filteredHideTabs : filteredNormalTabs).map((tab) => {
-                const isActive = tab.id === activeTabId && Boolean(tab.isHide) === isHideMode;
-                return (
-                  <div
-                    key={tab.id}
-                    data-tab-id={tab.id}
-                    className={`shs-tab-card ${isActive ? 'active' : ''} ${tab.isHide ? 'hide-card' : ''} ${dragTabId === tab.id ? 'dragging' : ''} ${dragOverTabId === tab.id ? 'drag-over' : ''}`}
-                    onPointerDown={(e) => handleTabPointerDown(e, tab)}
-                    onClick={() => {
-                      if (didDragTabRef.current) return;
-                      openExistingTab(tab);
-                    }}
-                  >
-                    <div className="shs-tab-card-head">
-                      <img
-                        src={tab.favicon || '/shinzi-mark.png'}
-                        alt=""
-                        className={!tab.favicon ? 'shinzi-tab-ico' : undefined}
-                        onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).src = '/shinzi-mark.png';
-                        }}
-                      />
-                      <span>{tab.title}</span>
-                      <button
-                        type="button"
-                        className="shs-tab-close"
-                        aria-label="Close tab"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          closeTab(tab);
-                        }}
+              {tabSection === 'hide'
+                ? filteredHideTabs.map((tab) => {
+                    const isActive = tab.id === activeTabId && isHideMode;
+                    return (
+                      <div
+                        key={tab.id}
+                        className={`shs-tab-card hide-card ${isActive ? 'active' : ''}`}
+                        onClick={() => openExistingTab(tab)}
                       >
-                        <X size={15} />
-                      </button>
-                    </div>
-                    <div className="shs-tab-card-body">
-                      {tab.mode === 'home' ? (
-                        <>
-                          <img src="/shinzi-mark.png" alt="" style={{ width: 34, height: 34, opacity: 0.85 }} />
-                          <strong>{tab.isHide ? 'Shinzi Hide' : 'Shinzi'}</strong>
-                        </>
-                      ) : tab.mode === 'results' ? (
-                        <>
-                          <Search size={24} color="#93c5fd" />
-                          <strong>{tab.query}</strong>
-                          <small>Shinzi Search</small>
-                        </>
-                      ) : (
-                        <>
+                        <div className="shs-tab-card-head">
                           <img
                             src={tab.favicon || '/shinzi-mark.png'}
                             alt=""
-                            style={{ width: 28, height: 28, borderRadius: 6 }}
+                            className={!tab.favicon ? 'shinzi-tab-ico' : undefined}
                           />
+                          <span>{tab.title}</span>
+                          <button
+                            type="button"
+                            className="shs-tab-close"
+                            aria-label="Close tab"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              closeTab(tab);
+                            }}
+                          >
+                            <X size={15} />
+                          </button>
+                        </div>
+                        <div className="shs-tab-card-body">
+                          <img src="/shinzi-mark.png" alt="" style={{ width: 32, height: 32, opacity: 0.8 }} />
                           <strong>{tab.title}</strong>
-                          <small>{getDomainLabel(tab.url)}</small>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                        </div>
+                      </div>
+                    );
+                  })
+                : mainGridEntries.map((entry) => {
+                    if (entry.kind === 'group') {
+                      const { group, tabs: gTabs } = entry;
+                      return (
+                        <div
+                          key={`grp_${group.id}`}
+                          data-tab-id={`group:${group.id}`}
+                          className={`shs-tab-card group-grid-card ${
+                            dragOverTabId === `group:${group.id}` ? 'drag-over' : ''
+                          }`}
+                          style={{ background: group.color }}
+                          onClick={() => {
+                            if (didDragTabRef.current) return;
+                            setExpandedGroupId(group.id);
+                          }}
+                        >
+                          <div className="shs-tab-card-head">
+                            <span className="shs-group-dot" style={{ background: '#111310' }} />
+                            <span>{group.name}</span>
+                            <button
+                              type="button"
+                              className="shs-tab-close"
+                              aria-label="Group options"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedGroupId(group.id);
+                              }}
+                            >
+                              <MoreVertical size={14} />
+                            </button>
+                          </div>
+                          <div className="shs-group-grid-preview">
+                            {[0, 1, 2, 3].map((i) => (
+                              <div key={i} className="shs-group-grid-cell">
+                                {gTabs[i] && (
+                                  <>
+                                    <img src={gTabs[i].favicon || '/shinzi-mark.png'} alt="" />
+                                    <span>{gTabs[i].title}</span>
+                                  </>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    }
 
-              {tabSection === 'normal' && filteredNormalTabs.length > 1 && (
+                    const tab = entry.tab;
+                    const isActive = tab.id === activeTabId && !isHideMode;
+                    return (
+                      <div
+                        key={tab.id}
+                        data-tab-id={tab.id}
+                        className={`shs-tab-card ${isActive ? 'active' : ''} ${
+                          dragTabId === tab.id ? 'dragging' : ''
+                        } ${dragOverTabId === tab.id ? 'drag-over' : ''}`}
+                        onPointerDown={(e) => handleTabPointerDown(e, tab)}
+                        onClick={() => {
+                          if (didDragTabRef.current) return;
+                          openExistingTab(tab);
+                        }}
+                      >
+                        <div className="shs-tab-card-head">
+                          <img
+                            src={tab.favicon || '/shinzi-mark.png'}
+                            alt=""
+                            className={!tab.favicon ? 'shinzi-tab-ico' : undefined}
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).src = '/shinzi-mark.png';
+                            }}
+                          />
+                          <span>{tab.title}</span>
+                          <button
+                            type="button"
+                            className="shs-tab-close"
+                            aria-label="Close tab"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              closeTab(tab);
+                            }}
+                          >
+                            <X size={15} />
+                          </button>
+                        </div>
+                        <div className="shs-tab-card-body">
+                          {tab.mode === 'home' ? (
+                            <>
+                              <img src="/shinzi-mark.png" alt="" style={{ width: 34, height: 34, opacity: 0.85 }} />
+                              <strong>Shinzi</strong>
+                            </>
+                          ) : tab.mode === 'results' ? (
+                            <>
+                              <Search size={24} color="#93c5fd" />
+                              <strong>{tab.query}</strong>
+                              <small>Shinzi Search</small>
+                            </>
+                          ) : (
+                            <>
+                              <img
+                                src={tab.favicon || '/shinzi-mark.png'}
+                                alt=""
+                                style={{ width: 28, height: 28, borderRadius: 6 }}
+                              />
+                              <strong>{tab.title}</strong>
+                              <small>{getDomainLabel(tab.url)}</small>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+              {tabSection === 'normal' && !expandedGroupId && normalTabs.length > 1 && (
                 <div className="shs-tab-drag-hint">
-                  Tip: Drag a tab onto another tab to group them.
+                  Hold &amp; drag a tab onto another tab to create a colored group.
                 </div>
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Floating ghost card while dragging a tab */}
+      {draggedTabObj && dragGhostPos && (
+        <div
+          className="shs-tab-card shs-tab-drag-ghost"
+          style={{
+            left: dragGhostPos.x,
+            top: dragGhostPos.y,
+            width: dragGhostPos.w,
+            height: dragGhostPos.h,
+          }}
+        >
+          <div className="shs-tab-card-head" style={{ background: '#b5df82', color: '#14220a' }}>
+            <img src={draggedTabObj.favicon || '/shinzi-mark.png'} alt="" />
+            <span>{draggedTabObj.title}</span>
+          </div>
+          <div className="shs-tab-card-body">
+            <strong>{draggedTabObj.title}</strong>
+          </div>
         </div>
       )}
 
@@ -1642,12 +2261,7 @@ export default function ShinziSearch() {
             </button>
             <h2>History</h2>
             {history.length > 0 && (
-              <button
-                type="button"
-                className="shs-icon-btn"
-                aria-label="Clear history"
-                onClick={deleteBrowsingData}
-              >
+              <button type="button" className="shs-icon-btn" aria-label="Clear history" onClick={deleteBrowsingData}>
                 <Trash2 size={19} />
               </button>
             )}
@@ -1661,10 +2275,14 @@ export default function ShinziSearch() {
               </div>
             ) : (
               history.map((h) => (
-                <div key={h.id} className="shs-suggest-row" onClick={() => {
-                  if (h.type === 'site' && h.url) openUrlInTab(h.url, h.title);
-                  else executeQueryOrUrl(h.query || h.title);
-                }}>
+                <div
+                  key={h.id}
+                  className="shs-suggest-row"
+                  onClick={() => {
+                    if (h.type === 'site' && h.url) void openUrlInTab(h.url, h.title);
+                    else executeQueryOrUrl(h.query || h.title);
+                  }}
+                >
                   <div className="shs-suggest-lead">
                     {h.favicon ? <img src={h.favicon} alt="" /> : <Clock size={16} />}
                   </div>
@@ -1707,7 +2325,7 @@ export default function ShinziSearch() {
               </div>
             ) : (
               bookmarks.map((b) => (
-                <div key={b.id} className="shs-suggest-row" onClick={() => openUrlInTab(b.url, b.title)}>
+                <div key={b.id} className="shs-suggest-row" onClick={() => void openUrlInTab(b.url, b.title)}>
                   <div className="shs-suggest-lead">
                     <img src={b.thumbUrl || b.favicon || getFaviconForUrl(b.url)} alt="" />
                   </div>
@@ -1732,7 +2350,7 @@ export default function ShinziSearch() {
         </div>
       )}
 
-      {/* ========== BOTTOM BAR (WA0002 / WA0000) ========== */}
+      {/* ========== BOTTOM BAR ========== */}
       {view !== 'tabs' && (
         <div className="shs-bottom-bar">
           <button
@@ -1785,7 +2403,7 @@ export default function ShinziSearch() {
         </div>
       )}
 
-      {/* ========== TYPING / HISTORY OVERLAY (WA0011) — NO + on left ========== */}
+      {/* ========== TYPING / HISTORY OVERLAY (NO + on left) ========== */}
       {showTyping && (
         <div className="shs-typing-overlay">
           <form
@@ -1803,72 +2421,38 @@ export default function ShinziSearch() {
               enterKeyHint="search"
             />
             {inputValue ? (
-              <button
-                type="button"
-                className="shs-icon-btn"
-                aria-label="Clear"
-                onClick={() => setInputValue('')}
-              >
+              <button type="button" className="shs-icon-btn" aria-label="Clear" onClick={() => setInputValue('')}>
                 <X size={18} />
               </button>
             ) : (
               <>
-                <button
-                  type="button"
-                  className="shs-icon-btn"
-                  aria-label="Voice search"
-                  onClick={startVoice}
-                >
+                <button type="button" className="shs-icon-btn" aria-label="Voice search" onClick={startVoice}>
                   <Mic size={19} />
                 </button>
-                <button
-                  type="button"
-                  className="shs-icon-btn"
-                  aria-label="Image search"
-                  onClick={openLensPicker}
-                >
+                <button type="button" className="shs-icon-btn" aria-label="Image search" onClick={openLensPicker}>
                   <ImageIcon size={19} />
                 </button>
               </>
             )}
-            <button
-              type="button"
-              className="shs-icon-btn"
-              aria-label="Cancel"
-              onClick={() => setShowTyping(false)}
-            >
+            <button type="button" className="shs-icon-btn" aria-label="Cancel" onClick={() => setShowTyping(false)}>
               <X size={19} />
             </button>
           </form>
 
           <div className="shs-suggest-list">
             {inputValue.trim() && (
-              <button
-                type="button"
-                className="shs-suggest-row"
-                onClick={() => executeQueryOrUrl(inputValue)}
-              >
-                <div className="shs-suggest-lead">
-                  <Search size={16} />
-                </div>
-                <div className="shs-suggest-main">
-                  <strong>{inputValue.trim()}</strong>
-                </div>
+              <button type="button" className="shs-suggest-row" onClick={() => executeQueryOrUrl(inputValue)}>
+                <div className="shs-suggest-lead"><Search size={16} /></div>
+                <div className="shs-suggest-main"><strong>{inputValue.trim()}</strong></div>
               </button>
             )}
-
             {suggestions.map((s) => (
               <div key={s} className="shs-suggest-row" onClick={() => executeQueryOrUrl(s)}>
-                <div className="shs-suggest-lead">
-                  <Search size={16} />
-                </div>
-                <div className="shs-suggest-main">
-                  <strong>{s}</strong>
-                </div>
+                <div className="shs-suggest-lead"><Search size={16} /></div>
+                <div className="shs-suggest-main"><strong>{s}</strong></div>
                 <button
                   type="button"
                   className="shs-suggest-fill"
-                  aria-label="Insert suggestion"
                   onClick={(e) => {
                     e.stopPropagation();
                     setInputValue(s);
@@ -1879,12 +2463,9 @@ export default function ShinziSearch() {
                 </button>
               </div>
             ))}
-
             {history
               .filter((h) =>
-                inputValue.trim()
-                  ? h.title.toLowerCase().includes(inputValue.trim().toLowerCase())
-                  : true
+                inputValue.trim() ? h.title.toLowerCase().includes(inputValue.trim().toLowerCase()) : true
               )
               .slice(0, 14)
               .map((h) => (
@@ -1892,7 +2473,7 @@ export default function ShinziSearch() {
                   key={h.id}
                   className="shs-suggest-row"
                   onClick={() => {
-                    if (h.type === 'site' && h.url) openUrlInTab(h.url, h.title);
+                    if (h.type === 'site' && h.url) void openUrlInTab(h.url, h.title);
                     else executeQueryOrUrl(h.query || h.title);
                   }}
                 >
@@ -1906,7 +2487,6 @@ export default function ShinziSearch() {
                   <button
                     type="button"
                     className="shs-suggest-fill"
-                    aria-label="Insert into search bar"
                     onClick={(e) => {
                       e.stopPropagation();
                       setInputValue(h.query || h.title);
@@ -1921,7 +2501,7 @@ export default function ShinziSearch() {
         </div>
       )}
 
-      {/* ========== THREE-DOT MENU (WA0000) ========== */}
+      {/* ========== THREE-DOT MENU ========== */}
       {showMenu && (
         <div className="shs-menu-backdrop" onClick={() => setShowMenu(false)}>
           <div className="shs-menu-card" onClick={(e) => e.stopPropagation()}>
@@ -1929,7 +2509,6 @@ export default function ShinziSearch() {
               <button
                 type="button"
                 className="shs-icon-btn"
-                aria-label="Back"
                 onClick={() => {
                   setShowMenu(false);
                   if (view === 'webpage' && activeTab?.query) {
@@ -1942,18 +2521,12 @@ export default function ShinziSearch() {
               >
                 <ArrowLeft size={19} />
               </button>
-              <button
-                type="button"
-                className="shs-icon-btn"
-                aria-label="Forward"
-                onClick={() => setShowMenu(false)}
-              >
+              <button type="button" className="shs-icon-btn" onClick={() => setShowMenu(false)}>
                 <ArrowRight size={19} />
               </button>
               <button
                 type="button"
                 className="shs-icon-btn"
-                aria-label="Bookmark"
                 onClick={() => {
                   if (activeTab?.url) {
                     toggleBookmark({
@@ -1972,7 +2545,6 @@ export default function ShinziSearch() {
               <button
                 type="button"
                 className="shs-icon-btn"
-                aria-label="Reload"
                 onClick={() => {
                   setShowMenu(false);
                   if (view === 'results' && activeTab?.query) {
@@ -1986,42 +2558,22 @@ export default function ShinziSearch() {
               </button>
             </div>
             <button type="button" className="shs-menu-item" onClick={() => createNewTab(false, true)}>
-              <Plus size={19} />
-              New tab
+              <Plus size={19} /> New tab
             </button>
             <button type="button" className="shs-menu-item" onClick={() => createNewTab(true, true)}>
-              <SpyIcon size={19} />
-              New Hide tab
+              <SpyIcon size={19} /> New Hide tab
             </button>
             <button type="button" className="shs-menu-item" onClick={addActiveTabToNewGroup}>
-              <FolderPlus size={19} />
-              Add tab to new group
+              <FolderPlus size={19} /> Add tab to new group
             </button>
-            <button
-              type="button"
-              className="shs-menu-item"
-              onClick={() => {
-                setShowMenu(false);
-                setView('history');
-              }}
-            >
-              <History size={19} />
-              History
+            <button type="button" className="shs-menu-item" onClick={() => { setShowMenu(false); setView('history'); }}>
+              <History size={19} /> History
             </button>
             <button type="button" className="shs-menu-item" onClick={deleteBrowsingData}>
-              <Trash2 size={19} />
-              Delete browsing data
+              <Trash2 size={19} /> Delete browsing data
             </button>
-            <button
-              type="button"
-              className="shs-menu-item"
-              onClick={() => {
-                setShowMenu(false);
-                setView('bookmarks');
-              }}
-            >
-              <Star size={19} />
-              Bookmarks
+            <button type="button" className="shs-menu-item" onClick={() => { setShowMenu(false); setView('bookmarks'); }}>
+              <Star size={19} /> Bookmarks
             </button>
             <button
               type="button"
@@ -2033,14 +2585,13 @@ export default function ShinziSearch() {
                 setView('tabs');
               }}
             >
-              <LayoutGrid size={19} />
-              Recent tabs
+              <LayoutGrid size={19} /> Recent tabs
             </button>
           </div>
         </div>
       )}
 
-      {/* ========== TABS VIEW THREE-DOT MENU (WA0001) ========== */}
+      {/* ========== TABS VIEW THREE-DOT MENU ========== */}
       {showTabsMenu && (
         <div className="shs-menu-backdrop" onClick={() => setShowTabsMenu(false)}>
           <div
@@ -2049,25 +2600,24 @@ export default function ShinziSearch() {
             onClick={(e) => e.stopPropagation()}
           >
             <button type="button" className="shs-menu-item" onClick={() => createNewTab(false, true)}>
-              <Plus size={19} />
-              New tab
+              <Plus size={19} /> New tab
             </button>
             <button type="button" className="shs-menu-item" onClick={() => createNewTab(true, true)}>
-              <SpyIcon size={19} />
-              New Hide tab
+              <SpyIcon size={19} /> New Hide tab
             </button>
             <button
               type="button"
               className="shs-menu-item"
               onClick={() => {
                 setShowTabsMenu(false);
-                const gId = makeId('grp');
-                setGroups((prev) => [{ id: gId, name: `Group ${prev.length + 1}`, createdAt: Date.now() }, ...prev]);
-                setTabSection('groups');
+                setGroupModal({
+                  tabIds: activeTab && !isHideMode ? [activeTab.id] : [],
+                  title: `Group ${groups.length + 1}`,
+                  color: TAB_GROUP_COLORS[groups.length % TAB_GROUP_COLORS.length],
+                });
               }}
             >
-              <FolderPlus size={19} />
-              New tab group
+              <FolderPlus size={19} /> New tab group
             </button>
             <button
               type="button"
@@ -2081,29 +2631,114 @@ export default function ShinziSearch() {
                   const fresh = createEmptyTab(false);
                   setNormalTabs([fresh]);
                   setActiveNormalTabId(fresh.id);
+                  setGroups([]);
                 }
                 showSnack('Closed all tabs');
               }}
             >
-              <X size={19} />
-              Close all tabs
+              <X size={19} /> Close all tabs
             </button>
             <button type="button" className="shs-menu-item" onClick={deleteBrowsingData}>
-              <Trash2 size={19} />
-              Delete browsing data
+              <Trash2 size={19} /> Delete browsing data
             </button>
           </div>
         </div>
       )}
 
-      {/* ========== IMAGE DETAIL SHEET (WA0005) ========== */}
+      {/* ========== NEW TAB GROUP MODAL (VID-20261222-WA0002) ========== */}
+      {groupModal && (
+        <div className="shs-group-modal-backdrop" onClick={() => setGroupModal(null)}>
+          <div className="shs-group-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>New tab group</h3>
+            <p>Organize related tabs into a colored group.</p>
+            <input
+              className="shs-group-modal-input"
+              placeholder="Title"
+              value={groupModal.title}
+              maxLength={40}
+              autoFocus
+              onChange={(e) => setGroupModal({ ...groupModal, title: e.target.value })}
+            />
+            <div className="shs-group-color-grid">
+              {TAB_GROUP_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  aria-label={`Select color ${color}`}
+                  className={`shs-group-color-dot ${groupModal.color === color ? 'selected' : ''}`}
+                  style={{ background: color }}
+                  onClick={() => setGroupModal({ ...groupModal, color })}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              className="shs-group-modal-done"
+              onClick={confirmCreateGroupModal}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ========== CHROME-STYLE IMAGE LONG-PRESS MENU (VID-20261222-WA0001) ========== */}
+      {ctxImage && (
+        <div className="shs-ctx-backdrop" onClick={() => setCtxImage(null)}>
+          <div className="shs-ctx-card" onClick={(e) => e.stopPropagation()}>
+            <div className="shs-ctx-head">
+              <img src={ctxImage.thumbUrl} alt="" />
+              <div className="shs-ctx-head-text">
+                <strong>{ctxImage.title}</strong>
+                <span>{ctxImage.domain}</span>
+              </div>
+            </div>
+            <button type="button" className="shs-ctx-item" onClick={() => openImageInNewBgTab(ctxImage)}>
+              Open image in new tab
+            </button>
+            <button
+              type="button"
+              className="shs-ctx-item"
+              onClick={() => {
+                const img = ctxImage;
+                setCtxImage(null);
+                setSelectedImage(img);
+              }}
+            >
+              Preview image
+            </button>
+            <button type="button" className="shs-ctx-item" onClick={() => void handleCopyImage(ctxImage)}>
+              Copy image
+            </button>
+            <button type="button" className="shs-ctx-item" onClick={() => void handleDownloadImage(ctxImage)}>
+              Download image
+            </button>
+            <button type="button" className="shs-ctx-item" onClick={() => openImageInShinziLens(ctxImage)}>
+              Search image with Shinzi Lens
+            </button>
+            <button
+              type="button"
+              className="shs-ctx-item"
+              onClick={() => {
+                const img = ctxImage;
+                setCtxImage(null);
+                void shareItem(img.title, img.pageUrl || img.imageUrl);
+              }}
+            >
+              Share image
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ========== IMAGE DETAIL SHEET (24+ related images + long-press!) ========== */}
       {selectedImage && (
         <div className="shs-detail-backdrop" onClick={() => setSelectedImage(null)}>
           <div className="shs-detail-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="shs-detail-head">
               <div className="shs-detail-head-text">
                 <strong>{selectedImage.domain}</strong>
-                <span>Image preview</span>
+                <span>Hold image for download &amp; more</span>
               </div>
               <button type="button" className="shs-icon-btn" onClick={() => setSelectedImage(null)}>
                 <X size={20} />
@@ -2114,6 +2749,13 @@ export default function ShinziSearch() {
                 src={selectedImage.imageUrl}
                 alt={selectedImage.title}
                 className="shs-detail-hero-img"
+                onPointerDown={() => startImageHold(selectedImage)}
+                onPointerUp={cancelImageHold}
+                onPointerLeave={cancelImageHold}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setCtxImage(selectedImage);
+                }}
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).src = selectedImage.thumbUrl;
                 }}
@@ -2123,7 +2765,7 @@ export default function ShinziSearch() {
                 <button
                   type="button"
                   className="shs-visit-btn"
-                  onClick={() => openUrlInTab(selectedImage.pageUrl || selectedImage.imageUrl, selectedImage.title)}
+                  onClick={() => void openUrlInTab(selectedImage.pageUrl || selectedImage.imageUrl, selectedImage.title)}
                 >
                   Visit &gt;
                 </button>
@@ -2133,8 +2775,7 @@ export default function ShinziSearch() {
                   type="button"
                   onClick={() => void shareItem(selectedImage.title, selectedImage.pageUrl || selectedImage.imageUrl)}
                 >
-                  <Share2 size={17} />
-                  Share
+                  <Share2 size={17} /> Share
                 </button>
                 <button
                   type="button"
@@ -2158,13 +2799,23 @@ export default function ShinziSearch() {
                   <div className="shs-img-grid">
                     {imagesData
                       .filter((x) => x.id !== selectedImage.id)
-                      .slice(0, 6)
+                      .slice(0, 28)
                       .map((rel) => (
                         <button
                           key={rel.id}
                           type="button"
                           className="shs-img-card"
-                          onClick={() => setSelectedImage(rel)}
+                          onPointerDown={() => startImageHold(rel)}
+                          onPointerUp={cancelImageHold}
+                          onPointerLeave={cancelImageHold}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setCtxImage(rel);
+                          }}
+                          onClick={() => {
+                            if (imgHeldRef.current) return;
+                            setSelectedImage(rel);
+                          }}
                         >
                           <div className="shs-img-card-thumb">
                             <img src={rel.thumbUrl} alt="" loading="lazy" />
@@ -2183,7 +2834,7 @@ export default function ShinziSearch() {
         </div>
       )}
 
-      {/* ========== VIDEO PREVIEW SHEET (WA0008) ========== */}
+      {/* ========== VIDEO PREVIEW SHEET ========== */}
       {selectedVideo && (
         <div className="shs-detail-backdrop" onClick={() => setSelectedVideo(null)}>
           <div className="shs-detail-sheet" onClick={(e) => e.stopPropagation()}>
@@ -2216,8 +2867,7 @@ export default function ShinziSearch() {
               </div>
               <div className="shs-detail-actions">
                 <button type="button" onClick={() => void shareItem(selectedVideo.title, selectedVideo.url)}>
-                  <Share2 size={17} />
-                  Share
+                  <Share2 size={17} /> Share
                 </button>
                 <button
                   type="button"
@@ -2239,7 +2889,7 @@ export default function ShinziSearch() {
               {(webPayload?.related || []).length > 0 && (
                 <div className="shs-related-list" style={{ padding: '0 14px' }}>
                   <h4>Related topics</h4>
-                  {webPayload!.related!.slice(0, 6).map((rq) => (
+                  {webPayload!.related!.slice(0, 8).map((rq) => (
                     <button
                       key={rq}
                       type="button"
@@ -2260,7 +2910,7 @@ export default function ShinziSearch() {
         </div>
       )}
 
-      {/* ========== VOICE SEARCH OVERLAY (205300 & 205243) ========== */}
+      {/* ========== VOICE SEARCH OVERLAY ========== */}
       {showVoice && (
         <div className="shs-voice-backdrop" onClick={stopVoice}>
           <div className="shs-voice-card" onClick={(e) => e.stopPropagation()}>
@@ -2268,16 +2918,11 @@ export default function ShinziSearch() {
             <div className={`shs-voice-circle ${voiceStatus === 'error' ? 'error' : ''}`}>
               <Mic size={36} />
             </div>
-
             {voiceStatus === 'listening' ? (
               voiceTranscript ? (
                 <div className="shs-voice-transcript">{voiceTranscript}</div>
               ) : (
-                <div className="shs-voice-dots">
-                  <i />
-                  <i />
-                  <i />
-                </div>
+                <div className="shs-voice-dots"><i /><i /><i /></div>
               )
             ) : (
               <>
@@ -2287,13 +2932,12 @@ export default function ShinziSearch() {
                 </button>
               </>
             )}
-
             <div className="shs-voice-lang">{navigator.language || 'English'}</div>
           </div>
         </div>
       )}
 
-      {/* ========== SHINZI LENS IMAGE SEARCH OVERLAY (WA0010) ========== */}
+      {/* ========== SHINZI LENS OVERLAY ========== */}
       {lensPreview && (
         <div className="shs-lens-overlay">
           <div className="shs-lens-topbar">
@@ -2316,7 +2960,7 @@ export default function ShinziSearch() {
                 e.preventDefault();
                 const q = lensQuestion.trim();
                 closeLens();
-                if (q) executeQueryOrUrl(q, 'images');
+                if (q) executeQueryOrUrl(q, 'ai');
               }}
             >
               <img src="/shinzi-mark.png" alt="" />
@@ -2348,14 +2992,12 @@ export default function ShinziSearch() {
                 <ExternalLink size={15} />
                 Open Google Lens
               </button>
-              <button
-                type="button"
-                disabled={lensSaving}
-                onClick={() => void handleSaveLensToDrive()}
-              >
-                <Upload size={15} />
-                {lensSaving ? 'Saving…' : 'Save to Drive'}
-              </button>
+              {lensFile && (
+                <button type="button" disabled={lensSaving} onClick={() => void handleSaveLensToDrive()}>
+                  <Upload size={15} />
+                  {lensSaving ? 'Saving…' : 'Save to Drive'}
+                </button>
+              )}
             </div>
           </div>
         </div>

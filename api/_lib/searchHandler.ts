@@ -164,41 +164,53 @@ function unwrapBingUrl(raw: string): string {
 
 async function fetchWebResults(query: string) {
   const results: any[] = [];
+  const seen = new Set<string>();
 
-  // Primary: Bing Web Search HTML (reliable & clean b_algo cards, zero API key)
+  const parseBingHtml = (html: string) => {
+    const blocks = html.split('<li class="b_algo"').slice(1);
+    for (const block of blocks) {
+      if (results.length >= 32) break;
+      const h2Match = block.match(/<h2[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+      if (!h2Match) continue;
+      const url = unwrapBingUrl(h2Match[1]);
+      if (!url || !url.startsWith('http') || url.includes('bing.com/ck/')) continue;
+      if (seen.has(url)) continue;
+      const title = decodeHtml(h2Match[2]);
+      const snipMatch =
+        block.match(/<p[^>]*>([\s\S]*?)<\/p>/i) ||
+        block.match(/<div[^>]*class="[^"]*b_caption[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+      const snippet = snipMatch ? decodeHtml(snipMatch[1]) : '';
+      const domain = getDomain(url);
+      if (!title || !domain) continue;
+      seen.add(url);
+      results.push({
+        title,
+        url,
+        domain,
+        snippet,
+        favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`,
+      });
+    }
+  };
+
+  // Primary: Bing Web Search HTML — fetch 3 pages in parallel for 20-30+ real organic results
   try {
-    const res = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(query)}&count=15`, {
-      headers: {
-        'User-Agent': UA,
-        Accept: 'text/html,application/xhtml+xml',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-    });
-    if (res.ok) {
-      const html = await res.text();
-      const blocks = html.split('<li class="b_algo"').slice(1);
-      for (const block of blocks) {
-        if (results.length >= 16) break;
-        const h2Match = block.match(/<h2[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
-        if (!h2Match) continue;
-        const url = unwrapBingUrl(h2Match[1]);
-        if (!url || !url.startsWith('http') || url.includes('bing.com/ck/')) continue;
-        const title = decodeHtml(h2Match[2]);
-        const snipMatch =
-          block.match(/<p[^>]*>([\s\S]*?)<\/p>/i) ||
-          block.match(/<div[^>]*class="[^"]*b_caption[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
-        const snippet = snipMatch ? decodeHtml(snipMatch[1]) : '';
-        const domain = getDomain(url);
-        if (!title || !domain) continue;
-        if (results.some((r) => r.url === url)) continue;
-        results.push({
-          title,
-          url,
-          domain,
-          snippet,
-          favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`,
-        });
-      }
+    const pageOffsets = [1, 11, 21];
+    const pages = await Promise.all(
+      pageOffsets.map((first) =>
+        fetch(`https://www.bing.com/search?q=${encodeURIComponent(query)}&first=${first}&count=10`, {
+          headers: {
+            'User-Agent': UA,
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+        })
+          .then((r) => (r.ok ? r.text() : ''))
+          .catch(() => '')
+      )
+    );
+    for (const html of pages) {
+      if (html) parseBingHtml(html);
     }
   } catch {}
 
@@ -216,17 +228,18 @@ async function fetchWebResults(query: string) {
         const html = await res.text();
         const blocks = html.split(/<div[^>]*class="[^"]*result\b[^"]*"[^>]*>/i).slice(1);
         for (const block of blocks) {
-          if (results.length >= 16) break;
+          if (results.length >= 24) break;
           const linkMatch = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
           if (!linkMatch) continue;
           const url = unwrapDdgUrl(linkMatch[1]);
-          if (!url || !url.startsWith('http')) continue;
+          if (!url || !url.startsWith('http') || seen.has(url)) continue;
           const title = decodeHtml(linkMatch[2]);
           const snipMatch = block.match(/<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/i)
             || block.match(/<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
           const snippet = snipMatch ? decodeHtml(snipMatch[1]) : '';
           const domain = getDomain(url);
           if (!title || domain.includes('duckduckgo.com')) continue;
+          seen.add(url);
           results.push({
             title,
             url,
@@ -244,46 +257,58 @@ async function fetchWebResults(query: string) {
 
 async function fetchImageResults(query: string) {
   const images: any[] = [];
+  const seen = new Set<string>();
 
-  // Primary: Bing Images async scrape (returns clean murl/turl/title/purl JSON inside HTML attributes)
+  const parseBingImages = (html: string) => {
+    const attrRe = /m="(\{[^"]+\})"/g;
+    let m: RegExpExecArray | null;
+    while ((m = attrRe.exec(html)) && images.length < 64) {
+      try {
+        const jsonStr = m[1]
+          .replace(/&quot;/g, '"')
+          .replace(/&amp;/g, '&')
+          .replace(/&#39;/g, "'");
+        const obj = JSON.parse(jsonStr);
+        const imageUrl = obj?.murl || '';
+        const thumbUrl = obj?.turl || imageUrl;
+        const pageUrl = obj?.purl || imageUrl;
+        const title = decodeHtml(obj?.t || query);
+        if (!thumbUrl || !imageUrl) continue;
+        if (seen.has(imageUrl)) continue;
+        seen.add(imageUrl);
+        const domain = getDomain(pageUrl);
+        images.push({
+          id: `img_${images.length}_${Date.now()}`,
+          title,
+          imageUrl,
+          thumbUrl,
+          pageUrl,
+          domain: domain || 'Web',
+        });
+      } catch {}
+    }
+  };
+
+  // Primary: Bing Images async scrape — 2 pages in parallel for 50-64 real images
   try {
-    const res = await fetch(
-      `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=0&count=30&mmasync=1`,
-      {
-        headers: {
-          'User-Agent': UA,
-          Accept: 'text/html',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-      }
+    const pages = await Promise.all(
+      [0, 35].map((first) =>
+        fetch(
+          `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=${first}&count=35&mmasync=1`,
+          {
+            headers: {
+              'User-Agent': UA,
+              Accept: 'text/html',
+              'Accept-Language': 'en-US,en;q=0.9',
+            },
+          }
+        )
+          .then((r) => (r.ok ? r.text() : ''))
+          .catch(() => '')
+      )
     );
-    if (res.ok) {
-      const html = await res.text();
-      const attrRe = /m="(\{[^"]+\})"/g;
-      let m: RegExpExecArray | null;
-      while ((m = attrRe.exec(html)) && images.length < 28) {
-        try {
-          const jsonStr = m[1]
-            .replace(/&quot;/g, '"')
-            .replace(/&amp;/g, '&')
-            .replace(/&#39;/g, "'");
-          const obj = JSON.parse(jsonStr);
-          const imageUrl = obj?.murl || '';
-          const thumbUrl = obj?.turl || imageUrl;
-          const pageUrl = obj?.purl || imageUrl;
-          const title = decodeHtml(obj?.t || query);
-          if (!thumbUrl || !imageUrl) continue;
-          const domain = getDomain(pageUrl);
-          images.push({
-            id: `img_${images.length}_${Date.now()}`,
-            title,
-            imageUrl,
-            thumbUrl,
-            pageUrl,
-            domain: domain || 'Web',
-          });
-        } catch {}
-      }
+    for (const html of pages) {
+      if (html) parseBingImages(html);
     }
   } catch {}
 
@@ -505,6 +530,144 @@ async function fetchNewsResults(query: string) {
   return articles;
 }
 
+async function generateAiAnswer(
+  query: string,
+  history: { role: 'user' | 'assistant'; content: string }[] = []
+): Promise<{ answer: string; provider: string; sources: any[] }> {
+  // Grab quick web context so Shinzi AI gives grounded, up-to-date answers with source chips
+  const [web, wiki] = await Promise.all([
+    fetchWebResults(query).catch(() => []),
+    fetchWikiSummary(query).catch(() => null),
+  ]);
+  const topSources = web.slice(0, 5);
+  const contextLines: string[] = [];
+  if (wiki?.extract) {
+    contextLines.push(`Wikipedia (${wiki.title}): ${wiki.extract}`);
+  }
+  for (const s of topSources) {
+    contextLines.push(`- ${s.title} (${s.domain}): ${s.snippet}`);
+  }
+
+  const systemPrompt =
+    'You are Shinzi AI, a helpful, crisp search assistant built into Shinzi Search (similar to Google AI Overview / AI Mode). ' +
+    'Answer clearly using short paragraphs and clean bullet points with **bold** highlights for key terms. ' +
+    'Be accurate and concise (usually 3-8 lines unless the user asks for depth). Never mention being Groq, OpenRouter, or Gemini unless asked. ' +
+    (contextLines.length
+      ? `\n\nLive web context for "${query}":\n${contextLines.join('\n')}`
+      : '');
+
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    ...history.slice(-6).map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: String(m.content || '').slice(0, 1000),
+    })),
+    { role: 'user', content: query },
+  ];
+
+  // 1. Groq (ultra fast, primary)
+  const groqKey = process.env.GROQ_API_KEY;
+  if (groqKey) {
+    for (const model of ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant']) {
+      try {
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            temperature: 0.4,
+            max_tokens: 700,
+          }),
+        });
+        if (res.ok) {
+          const data: any = await res.json();
+          const text = data?.choices?.[0]?.message?.content?.trim();
+          if (text) return { answer: text, provider: 'groq', sources: topSources };
+        }
+      } catch {}
+    }
+  }
+
+  // 2. Google Gemini API (fallback #1)
+  const geminiKey = process.env.GEMINI_API_KEY;
+  if (geminiKey) {
+    for (const model of ['gemini-2.0-flash', 'gemini-1.5-flash']) {
+      try {
+        const contents = [
+          ...history.slice(-6).map((m) => ({
+            role: m.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: String(m.content || '').slice(0, 1000) }],
+          })),
+          { role: 'user', parts: [{ text: query }] },
+        ];
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents,
+              generationConfig: { temperature: 0.4, maxOutputTokens: 700 },
+            }),
+          }
+        );
+        if (res.ok) {
+          const data: any = await res.json();
+          const text = data?.candidates?.[0]?.content?.parts
+            ?.map((p: any) => p?.text || '')
+            .join('')
+            .trim();
+          if (text) return { answer: text, provider: 'gemini', sources: topSources };
+        }
+      } catch {}
+    }
+  }
+
+  // 3. OpenRouter :free models (fallback #2)
+  const orKey = process.env.OPENROUTER_API_KEY;
+  if (orKey) {
+    for (const model of [
+      'meta-llama/llama-3.3-70b-instruct:free',
+      'google/gemma-3-27b-it:free',
+      'deepseek/deepseek-chat-v3-0324:free',
+    ]) {
+      try {
+        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${orKey}`,
+            'HTTP-Referer': 'https://www.shinzi.online',
+            'X-Title': 'Shinzi Search',
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            temperature: 0.4,
+            max_tokens: 700,
+          }),
+        });
+        if (res.ok) {
+          const data: any = await res.json();
+          const text = data?.choices?.[0]?.message?.content?.trim();
+          if (text) return { answer: text, provider: 'openrouter', sources: topSources };
+        }
+      } catch {}
+    }
+  }
+
+  throw new Error(
+    groqKey || geminiKey || orKey
+      ? 'Shinzi AI is busy right now. Please try again in a moment.'
+      : 'No AI API key configured on server.'
+  );
+}
+
 export default {
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -512,20 +675,34 @@ export default {
         status: 204,
         headers: {
           'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, OPTIONS',
+          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type',
         },
       });
     }
 
     const url = new URL(request.url);
     const mode = (url.searchParams.get('mode') || 'web').toLowerCase();
-    const q = (url.searchParams.get('q') || '').trim();
+    let q = (url.searchParams.get('q') || '').trim();
+    let history: { role: 'user' | 'assistant'; content: string }[] = [];
+
+    if (request.method === 'POST') {
+      try {
+        const body: any = await request.json();
+        if (!q && typeof body?.q === 'string') q = body.q.trim();
+        if (Array.isArray(body?.history)) history = body.history;
+      } catch {}
+    }
 
     if (!q) {
       return jsonResponse({ ok: true, mode, q: '', results: [] }, 200, 60);
     }
 
     try {
+      if (mode === 'ai') {
+        const ai = await generateAiAnswer(q, history);
+        return jsonResponse({ ok: true, mode: 'ai', q, ...ai }, 200, 0);
+      }
       if (mode === 'suggest') {
         const suggestions = await fetchSuggestions(q);
         return jsonResponse({ ok: true, mode, q, suggestions }, 200, 300);
@@ -547,7 +724,7 @@ export default {
         return jsonResponse({ ok: true, mode, q, news }, 200, 180);
       }
 
-      // Default 'web' (All tab): run Web + Wiki + top Images + top Videos + Related in parallel
+      // Default 'web' (All tab): run Web (3 pages) + Wiki + Images + Videos + Related in parallel
       const [web, wiki, images, videos, related] = await Promise.all([
         fetchWebResults(q),
         fetchWikiSummary(q),
@@ -563,8 +740,8 @@ export default {
           q,
           wiki,
           web,
-          images: images.slice(0, 8),
-          videos: videos.slice(0, 5),
+          images: images.slice(0, 12),
+          videos: videos.slice(0, 6),
           related: related.filter((s) => s.toLowerCase() !== q.toLowerCase()).slice(0, 8),
         },
         200,
