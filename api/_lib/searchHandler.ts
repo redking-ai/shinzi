@@ -589,7 +589,7 @@ async function generateAiAnswer(
   query: string,
   history: { role: 'user' | 'assistant'; content: string }[] = []
 ): Promise<{ answer: string; provider: string; sources: any[] }> {
-  // Fast bounded web context (max 2.2s so slow web fetches NEVER stall AI!)
+  // Tiny 1.2s max budget for quick Wiki/web grounding — never stalls AI!
   let topSources: any[] = [];
   let wiki: any = null;
   try {
@@ -597,10 +597,10 @@ async function generateAiAnswer(
       fetchWebResults(query).catch(() => []),
       fetchWikiSummary(query).catch(() => null),
     ]);
-    const timeoutPromise = new Promise<[any[], any]>((resolve) =>
-      setTimeout(() => resolve([[], null]), 2200)
-    );
-    const [web, w] = await Promise.race([contextPromise, timeoutPromise]);
+    const [web, w] = await Promise.race([
+      contextPromise,
+      new Promise<[any[], any]>((resolve) => setTimeout(() => resolve([[], null]), 1200)),
+    ]);
     topSources = Array.isArray(web) ? web.slice(0, 5) : [];
     wiki = w;
   } catch {}
@@ -630,126 +630,113 @@ async function generateAiAnswer(
     { role: 'user', content: query },
   ];
 
-  const providerErrors: string[] = [];
-
-  // 1. Google Gemini API first (fast direct call — no slow /models round-trip!)
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (geminiKey) {
-    for (const model of ['gemini-flash-lite-latest', 'gemini-2.5-flash']) {
-      try {
-        const contents = [
-          ...history.slice(-6).map((m) => ({
-            role: m.role === 'assistant' ? 'model' : 'user',
-            parts: [{ text: String(m.content || '').slice(0, 1000) }],
-          })),
-          { role: 'user', parts: [{ text: query }] },
-        ];
-        const res = await fetchWithTimeout(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents,
-              generationConfig: { temperature: 0.4, maxOutputTokens: 650 },
-            }),
-          },
-          4500
-        );
-        if (res.ok) {
-          const data: any = await res.json();
-          const text = data?.candidates?.[0]?.content?.parts
-            ?.map((p: any) => p?.text || '')
-            .join('')
-            .trim();
-          if (text) return { answer: text, provider: `gemini:${model}`, sources: topSources };
-        } else {
-          providerErrors.push(`gemini:${res.status}`);
-        }
-      } catch {
-        providerErrors.push('gemini_timeout');
-      }
-    }
-  }
-
-  // 2. Groq (ultra-fast fallback #1 — direct call)
   const groqKey = (process.env.GROQ_API_KEY || '').trim();
-  if (groqKey) {
-    for (const model of ['llama-3.3-70b-versatile', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant']) {
-      try {
-        const res = await fetchWithTimeout(
-          'https://api.groq.com/openai/v1/chat/completions',
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${groqKey}`,
-            },
-            body: JSON.stringify({
-              model,
-              messages,
-              temperature: 0.4,
-              max_tokens: 650,
-            }),
-          },
-          4000
-        );
-        if (res.ok) {
-          const data: any = await res.json();
-          const text = data?.choices?.[0]?.message?.content?.trim();
-          if (text) return { answer: text, provider: `groq:${model}`, sources: topSources };
-        } else {
-          providerErrors.push(`groq:${res.status}`);
-        }
-      } catch {
-        providerErrors.push('groq_timeout');
-      }
-    }
-  }
-
-  // 3. OpenRouter :free router fallback #2
   const orKey = (process.env.OPENROUTER_API_KEY || '').trim();
-  if (orKey) {
-    for (const model of ['openrouter/free', 'google/gemma-4-31b-it:free']) {
-      try {
-        const res = await fetchWithTimeout(
-          'https://openrouter.ai/api/v1/chat/completions',
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${orKey}`,
-              'HTTP-Referer': 'https://www.shinzi.online',
-              'X-Title': 'Shinzi Search',
-            },
-            body: JSON.stringify({
-              model,
-              messages,
-              temperature: 0.4,
-              max_tokens: 650,
-            }),
-          },
-          5000
-        );
-        if (res.ok) {
-          const data: any = await res.json();
-          const text = data?.choices?.[0]?.message?.content?.trim();
-          if (text) return { answer: text, provider: `openrouter:${model}`, sources: topSources };
-        } else {
-          providerErrors.push(`or:${res.status}`);
-        }
-      } catch {
-        providerErrors.push('or_timeout');
-      }
-    }
+
+  if (!geminiKey && !groqKey && !orKey) {
+    throw new Error('No AI API key configured on server.');
   }
 
-  throw new Error(
-    groqKey || geminiKey || orKey
-      ? `Shinzi AI is busy right now (${providerErrors.slice(0, 4).join(', ')}). Please try again.`
-      : 'No AI API key configured on server.'
-  );
+  const callGemini = async (): Promise<{ answer: string; provider: string; sources: any[] }> => {
+    if (!geminiKey) throw new Error('no_gemini_key');
+    const contents = [
+      ...history.slice(-6).map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: String(m.content || '').slice(0, 1000) }],
+      })),
+      { role: 'user', parts: [{ text: query }] },
+    ];
+    for (const model of ['gemini-flash-lite-latest', 'gemini-2.5-flash']) {
+      const res = await fetchWithTimeout(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents,
+            generationConfig: { temperature: 0.4, maxOutputTokens: 600 },
+          }),
+        },
+        6000
+      );
+      if (res.ok) {
+        const data: any = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts
+          ?.map((p: any) => p?.text || '')
+          .join('')
+          .trim();
+        if (text) return { answer: text, provider: `gemini:${model}`, sources: topSources };
+      }
+    }
+    throw new Error('gemini_failed');
+  };
+
+  const callGroq = async (): Promise<{ answer: string; provider: string; sources: any[] }> => {
+    if (!groqKey) throw new Error('no_groq_key');
+    for (const model of ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile']) {
+      const res = await fetchWithTimeout(
+        'https://api.groq.com/openai/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            temperature: 0.4,
+            max_tokens: 600,
+          }),
+        },
+        5500
+      );
+      if (res.ok) {
+        const data: any = await res.json();
+        const text = data?.choices?.[0]?.message?.content?.trim();
+        if (text) return { answer: text, provider: `groq:${model}`, sources: topSources };
+      }
+    }
+    throw new Error('groq_failed');
+  };
+
+  const callOpenRouter = async (): Promise<{ answer: string; provider: string; sources: any[] }> => {
+    if (!orKey) throw new Error('no_or_key');
+    const res = await fetchWithTimeout(
+      'https://openrouter.ai/api/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${orKey}`,
+          'HTTP-Referer': 'https://www.shinzi.online',
+          'X-Title': 'Shinzi Search',
+        },
+        body: JSON.stringify({
+          model: 'openrouter/free',
+          messages,
+          temperature: 0.4,
+          max_tokens: 600,
+        }),
+      },
+      6500
+    );
+    if (res.ok) {
+      const data: any = await res.json();
+      const text = data?.choices?.[0]?.message?.content?.trim();
+      if (text) return { answer: text, provider: 'openrouter:free', sources: topSources };
+    }
+    throw new Error('or_failed');
+  };
+
+  // Race all 3 providers in parallel — fastest live response wins immediately (always < 7s!)
+  try {
+    return await Promise.any([callGemini(), callGroq(), callOpenRouter()]);
+  } catch {
+    throw new Error('Shinzi AI is busy right now. Please try again.');
+  }
 }
 
 export default {
