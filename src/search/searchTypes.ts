@@ -14,12 +14,30 @@ export const TAB_GROUP_COLORS = [
   '#fcad70', // orange
 ];
 
+export interface AiAttachment {
+  id: string;
+  name: string;
+  kind: 'image' | 'file';
+  mimeType: string;
+  previewUrl?: string;
+  base64?: string;
+}
+
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   sources?: WebResult[];
   provider?: string;
+  attachments?: AiAttachment[];
+}
+
+export interface AiThread {
+  id: string;
+  title: string;
+  messages: AiChatMessage[];
+  thumb?: string;
+  updatedAt: number;
 }
 
 export interface SearchTab {
@@ -30,6 +48,7 @@ export interface SearchTab {
   resultTab?: SearchResultTab;
   url?: string;
   favicon?: string;
+  preview?: string;
   isHide?: boolean;
   groupId?: string | null;
   updatedAt: number;

@@ -1537,6 +1537,8 @@ public class ShinziNotificationPlugin extends Plugin {
     public void openInShinziBrowser(PluginCall call) {
         String url = call.getString("url", "");
         String title = call.getString("title", "");
+        String tabId = call.getString("tabId", "");
+        int tabCount = call.getInt("tabCount", 1);
         if (url == null || url.trim().isEmpty()) {
             call.reject("Missing url");
             return;
@@ -1545,11 +1547,37 @@ public class ShinziNotificationPlugin extends Plugin {
             Intent intent = new Intent(getContext(), ShinziBrowserActivity.class);
             intent.putExtra("url", url.trim());
             intent.putExtra("title", title != null ? title : "");
+            intent.putExtra("tabId", tabId != null ? tabId : "");
+            intent.putExtra("tabCount", tabCount);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(intent);
             call.resolve(new JSObject().put("success", true));
         } catch (Throwable e) {
             call.reject("Failed to open Shinzi Browser: " + e.getMessage());
+        }
+    }
+
+    public static void sendBrowserEvent(String action, String tabId, String url, String title, String preview) {
+        if (instance != null) {
+            JSObject data = new JSObject();
+            data.put("action", action != null ? action : "update");
+            data.put("tabId", tabId != null ? tabId : "");
+            data.put("url", url != null ? url : "");
+            data.put("title", title != null ? title : "");
+            data.put("preview", preview != null ? preview : "");
+            instance.notifyListeners("onBrowserAction", data);
+        }
+    }
+
+    @PluginMethod
+    public void openDownloads(PluginCall call) {
+        try {
+            Intent intent = new Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve(new JSObject().put("success", true));
+        } catch (Throwable e) {
+            call.reject("Failed to open downloads: " + e.getMessage());
         }
     }
 }

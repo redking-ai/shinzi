@@ -1,13 +1,21 @@
 package com.shinzi.app;
 
 import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Bundle;
+import android.os.Environment;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -15,22 +23,40 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.SslErrorHandler;
+import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.ByteArrayOutputStream;
+import java.net.URLEncoder;
 
 public class ShinziBrowserActivity extends Activity {
     private WebView webView;
     private TextView urlTextView;
-    private TextView titleTextView;
+    private ImageView securityIcon;
     private ProgressBar progressBar;
     private String currentUrl = "";
+    private String currentTitle = "";
+    private String tabId = "";
+    private int tabCount = 1;
+    private boolean desktopMode = false;
+    private boolean hasSslWarning = false;
+    private String mobileUserAgent = "";
+    private static final String DESKTOP_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
     private int dp(int value) {
         return (int) TypedValue.applyDimension(
@@ -51,27 +77,115 @@ public class ShinziBrowserActivity extends Activity {
         return url != null ? url : "";
     }
 
+    private void updateSecurityUi(String url) {
+        boolean isHttps = url != null && url.toLowerCase().startsWith("https://");
+        if (hasSslWarning || !isHttps) {
+            securityIcon.setImageResource(R.drawable.ic_br_warning);
+            urlTextView.setTextColor(Color.parseColor("#FDE68A"));
+        } else {
+            securityIcon.setImageResource(R.drawable.ic_br_lock);
+            urlTextView.setTextColor(Color.parseColor("#F3F4F6"));
+        }
+        urlTextView.setText(formatHost(url));
+    }
+
+    private String captureSnapshotBase64() {
+        if (webView == null || webView.getWidth() <= 0 || webView.getHeight() <= 0) return "";
+        try {
+            int targetW = 360;
+            float scale = (float) targetW / (float) webView.getWidth();
+            int targetH = Math.min(480, Math.max(220, (int) (webView.getHeight() * scale)));
+            Bitmap bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565);
+            Canvas canvas = new Canvas(bmp);
+            canvas.scale(scale, scale);
+            webView.draw(canvas);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.JPEG, 62, out);
+            bmp.recycle();
+            return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private void sendActionAndFinish(String action) {
+        String snap = captureSnapshotBase64();
+        ShinziNotificationPlugin.sendBrowserEvent(action, tabId, currentUrl, currentTitle, snap);
+        finish();
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.slide_out_right);
+    }
+
+    private void sendSnapshotOnly() {
+        String snap = captureSnapshotBase64();
+        ShinziNotificationPlugin.sendBrowserEvent("update", tabId, currentUrl, currentTitle, snap);
+    }
+
+    private void openNativeShare() {
+        try {
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("text/plain");
+            share.putExtra(Intent.EXTRA_SUBJECT, currentTitle);
+            share.putExtra(Intent.EXTRA_TEXT, currentUrl);
+            startActivity(Intent.createChooser(share, "Share page"));
+        } catch (Exception ignored) {}
+    }
+
+    private void openDownloadsManager() {
+        try {
+            Intent intent = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "No downloads viewer found", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void translateCurrentToEnglish() {
+        if (currentUrl == null || currentUrl.isEmpty() || webView == null) return;
+        try {
+            String target = "https://translate.google.com/translate?sl=auto&tl=en&u=" + URLEncoder.encode(currentUrl, "UTF-8");
+            webView.loadUrl(target);
+            Toast.makeText(this, "Translating to English…", Toast.LENGTH_SHORT).show();
+        } catch (Exception ignored) {}
+    }
+
+    private void toggleDesktopMode() {
+        if (webView == null) return;
+        desktopMode = !desktopMode;
+        WebSettings s = webView.getSettings();
+        s.setUserAgentString(desktopMode ? DESKTOP_UA : mobileUserAgent);
+        s.setUseWideViewPort(desktopMode || true);
+        s.setLoadWithOverviewMode(true);
+        webView.reload();
+        Toast.makeText(this, desktopMode ? "Desktop site ON" : "Desktop site OFF", Toast.LENGTH_SHORT).show();
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.fade_out);
 
         try {
             Window w = getWindow();
             w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
             w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            w.setStatusBarColor(Color.parseColor("#141517"));
-            w.setNavigationBarColor(Color.parseColor("#141517"));
+            w.setStatusBarColor(Color.parseColor("#181A1F"));
+            w.setNavigationBarColor(Color.parseColor("#181A1F"));
         } catch (Exception ignored) {}
 
         String initialUrl = getIntent().getStringExtra("url");
         String initialTitle = getIntent().getStringExtra("title");
+        tabId = getIntent().getStringExtra("tabId");
+        if (tabId == null) tabId = "";
+        tabCount = Math.max(1, getIntent().getIntExtra("tabCount", 1));
+
         if (initialUrl == null || initialUrl.trim().isEmpty()) {
             finish();
             return;
         }
         currentUrl = initialUrl.trim();
+        currentTitle = initialTitle != null ? initialTitle : formatHost(currentUrl);
 
-        // Root vertical container
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor("#141517"));
@@ -80,130 +194,128 @@ public class ShinziBrowserActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // Top Shinzi Browser Bar
+        // ===== CLEAN TOP BAR (exact IMG-20261223-WA0005) =====
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackgroundColor(Color.parseColor("#141517"));
-        topBar.setPadding(dp(6), dp(6), dp(6), dp(6));
+        topBar.setBackgroundColor(Color.parseColor("#181A1F"));
+        topBar.setPadding(dp(4), dp(6), dp(6), dp(6));
         topBar.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(56)
+                dp(54)
         ));
 
-        // Back button
-        TextView backBtn = makeBarButton("\u2190", 20);
+        ImageButton backBtn = makeIconBtn(R.drawable.ic_br_back, 42);
         backBtn.setOnClickListener(v -> {
             if (webView != null && webView.canGoBack()) {
                 webView.goBack();
             } else {
-                finish();
+                sendActionAndFinish("close");
             }
         });
         topBar.addView(backBtn);
 
-        // Center domain + title pill
-        LinearLayout pill = new LinearLayout(this);
-        pill.setOrientation(LinearLayout.VERTICAL);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(dp(12), dp(4), dp(12), dp(4));
+        // Long sleek pill URL bar with HTTPS lock / warning icon (no ugly inner black box!)
+        LinearLayout urlPill = new LinearLayout(this);
+        urlPill.setOrientation(LinearLayout.HORIZONTAL);
+        urlPill.setGravity(Gravity.CENTER_VERTICAL);
+        urlPill.setPadding(dp(12), 0, dp(12), 0);
         GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setColor(Color.parseColor("#24262c"));
-        pillBg.setCornerRadius(dp(20));
-        pill.setBackground(pillBg);
-        LinearLayout.LayoutParams pillParams = new LinearLayout.LayoutParams(
-                0,
-                dp(40),
-                1f
-        );
-        pillParams.setMargins(dp(4), 0, dp(4), 0);
-        pill.setLayoutParams(pillParams);
+        pillBg.setColor(Color.parseColor("#26282E"));
+        pillBg.setCornerRadius(dp(22));
+        urlPill.setBackground(pillBg);
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        pillLp.setMargins(dp(4), 0, dp(4), 0);
+        urlPill.setLayoutParams(pillLp);
 
-        titleTextView = new TextView(this);
-        titleTextView.setText(initialTitle != null && !initialTitle.isEmpty() ? initialTitle : formatHost(currentUrl));
-        titleTextView.setTextColor(Color.WHITE);
-        titleTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        titleTextView.setTypeface(null, Typeface.BOLD);
-        titleTextView.setSingleLine(true);
-        titleTextView.setEllipsize(TextUtils.TruncateAt.END);
-        pill.addView(titleTextView);
+        securityIcon = new ImageView(this);
+        securityIcon.setImageResource(R.drawable.ic_br_lock);
+        LinearLayout.LayoutParams secLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        secLp.setMargins(0, 0, dp(8), 0);
+        securityIcon.setLayoutParams(secLp);
+        urlPill.addView(securityIcon);
 
         urlTextView = new TextView(this);
-        urlTextView.setText(formatHost(currentUrl));
-        urlTextView.setTextColor(Color.parseColor("#9ca3af"));
-        urlTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        urlTextView.setTextColor(Color.parseColor("#F3F4F6"));
+        urlTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         urlTextView.setSingleLine(true);
         urlTextView.setEllipsize(TextUtils.TruncateAt.END);
-        pill.addView(urlTextView);
+        urlTextView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        urlPill.addView(urlTextView);
 
-        topBar.addView(pill);
-
-        // Reload button
-        TextView reloadBtn = makeBarButton("\u21bb", 19);
-        reloadBtn.setOnClickListener(v -> {
-            if (webView != null) webView.reload();
+        urlPill.setOnClickListener(v -> {
+            String msg = hasSslWarning || !currentUrl.toLowerCase().startsWith("https://")
+                    ? "Connection is not secure: " + currentUrl
+                    : "Encrypted HTTPS connection: " + currentUrl;
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         });
-        topBar.addView(reloadBtn);
+        topBar.addView(urlPill);
 
-        // Share button
-        TextView shareBtn = makeBarButton("\u2197", 17);
-        shareBtn.setOnClickListener(v -> {
-            try {
-                Intent share = new Intent(Intent.ACTION_SEND);
-                share.setType("text/plain");
-                share.putExtra(Intent.EXTRA_TEXT, currentUrl);
-                startActivity(Intent.createChooser(share, "Share link"));
-            } catch (Exception ignored) {}
-        });
+        ImageButton shareBtn = makeIconBtn(R.drawable.ic_br_share, 40);
+        shareBtn.setOnClickListener(v -> openNativeShare());
         topBar.addView(shareBtn);
-
-        // Close (X) button — returns right to Shinzi Search!
-        TextView closeBtn = makeBarButton("\u2715", 18);
-        closeBtn.setOnClickListener(v -> finish());
-        topBar.addView(closeBtn);
 
         root.addView(topBar);
 
-        // Thin loading progress bar
+        // Thin clean progress bar
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
-        progressBar.setProgress(15);
+        progressBar.setProgress(12);
         progressBar.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(3)
+                dp(2)
         ));
         root.addView(progressBar);
 
-        // Full native Android WebView — X-Frame-Options does NOT block top-level WebView pages!
-        FrameLayout webContainer = new FrameLayout(this);
-        webContainer.setLayoutParams(new LinearLayout.LayoutParams(
+        // ===== NATIVE WEBVIEW =====
+        FrameLayout webWrap = new FrameLayout(this);
+        webWrap.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
                 1f
         ));
 
         webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#0e0f11"));
         webView.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
-        webView.setBackgroundColor(Color.parseColor("#0e0f11"));
 
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
-        settings.setLoadWithOverviewMode(true);
-        settings.setUseWideViewPort(true);
-        settings.setBuiltInZoomControls(true);
-        settings.setDisplayZoomControls(false);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
+        mobileUserAgent = s.getUserAgentString();
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(webView, true);
+
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            try {
+                String fileName = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                req.setMimeType(mimetype);
+                req.addRequestHeader("User-Agent", userAgent);
+                req.setTitle(fileName);
+                req.setDescription("Downloading with Shinzi…");
+                req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null) dm.enqueue(req);
+                Toast.makeText(this, "Downloading " + fileName, Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Download failed", Toast.LENGTH_SHORT).show();
+            }
+        });
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -212,16 +324,24 @@ public class ShinziBrowserActivity extends Activity {
                 if (uri == null) return false;
                 String scheme = uri.getScheme();
                 if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                    hasSslWarning = false;
                     currentUrl = uri.toString();
-                    urlTextView.setText(formatHost(currentUrl));
+                    updateSecurityUi(currentUrl);
                     return false;
                 }
-                // Handle mailto:, tel:, intent: etc. gracefully
                 try {
-                    Intent ext = new Intent(Intent.ACTION_VIEW, uri);
-                    startActivity(ext);
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
                 } catch (Exception ignored) {}
                 return true;
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                hasSslWarning = true;
+                updateSecurityUi(currentUrl);
+                // Safe default: cancel untrusted SSL connections
+                handler.cancel();
+                Toast.makeText(ShinziBrowserActivity.this, "Warning: unsafe SSL certificate blocked", Toast.LENGTH_LONG).show();
             }
 
             @Override
@@ -229,12 +349,10 @@ public class ShinziBrowserActivity extends Activity {
                 super.onPageFinished(view, url);
                 if (url != null) {
                     currentUrl = url;
-                    urlTextView.setText(formatHost(url));
+                    updateSecurityUi(url);
                 }
-                String pageTitle = view.getTitle();
-                if (pageTitle != null && !pageTitle.isEmpty()) {
-                    titleTextView.setText(pageTitle);
-                }
+                String t = view.getTitle();
+                if (t != null && !t.isEmpty()) currentTitle = t;
             }
         });
 
@@ -247,27 +365,197 @@ public class ShinziBrowserActivity extends Activity {
 
             @Override
             public void onReceivedTitle(WebView view, String title) {
-                if (title != null && !title.isEmpty()) {
-                    titleTextView.setText(title);
-                }
+                if (title != null && !title.isEmpty()) currentTitle = title;
             }
         });
 
-        webContainer.addView(webView);
-        root.addView(webContainer);
+        webWrap.addView(webView);
+        root.addView(webWrap);
+
+        // ===== RESTORED BOTTOM NAV BAR (exact IMG-20261223-WA0005) =====
+        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
+        bottomBar.setGravity(Gravity.CENTER_VERTICAL);
+        bottomBar.setBackgroundColor(Color.parseColor("#181A1F"));
+        bottomBar.setPadding(dp(8), dp(4), dp(8), dp(4));
+        bottomBar.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(58)
+        ));
+
+        ImageButton homeBtn = makeIconBtn(R.drawable.ic_br_home, 0);
+        homeBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1f));
+        homeBtn.setOnClickListener(v -> sendActionAndFinish("home"));
+        bottomBar.addView(homeBtn);
+
+        ImageButton historyBtn = makeIconBtn(R.drawable.ic_br_clock, 0);
+        historyBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1f));
+        historyBtn.setOnClickListener(v -> sendActionAndFinish("history"));
+        bottomBar.addView(historyBtn);
+
+        // Center rounded + button
+        FrameLayout plusWrap = new FrameLayout(this);
+        plusWrap.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1f));
+        ImageButton plusBtn = new ImageButton(this);
+        plusBtn.setImageResource(R.drawable.ic_br_plus);
+        plusBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        plusBtn.setPadding(dp(9), dp(9), dp(9), dp(9));
+        GradientDrawable plusBg = new GradientDrawable();
+        plusBg.setColor(Color.parseColor("#2B2D33"));
+        plusBg.setCornerRadius(dp(12));
+        plusBtn.setBackground(plusBg);
+        FrameLayout.LayoutParams plusLp = new FrameLayout.LayoutParams(dp(46), dp(38));
+        plusLp.gravity = Gravity.CENTER;
+        plusBtn.setLayoutParams(plusLp);
+        plusBtn.setOnClickListener(v -> sendActionAndFinish("newTab"));
+        plusWrap.addView(plusBtn);
+        bottomBar.addView(plusWrap);
+
+        // Tab count box button
+        FrameLayout tabsWrap = new FrameLayout(this);
+        tabsWrap.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1f));
+        TextView tabBadge = new TextView(this);
+        tabBadge.setText(String.valueOf(tabCount));
+        tabBadge.setTextColor(Color.parseColor("#E5E7EB"));
+        tabBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        tabBadge.setTypeface(null, Typeface.BOLD);
+        tabBadge.setGravity(Gravity.CENTER);
+        GradientDrawable boxBg = new GradientDrawable();
+        boxBg.setColor(Color.TRANSPARENT);
+        boxBg.setStroke(dp(2), Color.parseColor("#E5E7EB"));
+        boxBg.setCornerRadius(dp(6));
+        tabBadge.setBackground(boxBg);
+        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(dp(23), dp(23));
+        badgeLp.gravity = Gravity.CENTER;
+        tabBadge.setLayoutParams(badgeLp);
+        tabsWrap.setOnClickListener(v -> sendActionAndFinish("tabs"));
+        tabsWrap.addView(tabBadge);
+        bottomBar.addView(tabsWrap);
+
+        // Three-dot menu button
+        ImageButton moreBtn = makeIconBtn(R.drawable.ic_br_more, 0);
+        moreBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1f));
+        moreBtn.setOnClickListener(this::showOverflowMenu);
+        bottomBar.addView(moreBtn);
+
+        root.addView(bottomBar);
         setContentView(root);
 
+        updateSecurityUi(currentUrl);
         webView.loadUrl(currentUrl);
     }
 
-    private TextView makeBarButton(String label, int sizeSp) {
-        TextView btn = new TextView(this);
-        btn.setText(label);
-        btn.setTextColor(Color.WHITE);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
-        btn.setGravity(Gravity.CENTER);
-        btn.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(42)));
+    private ImageButton makeIconBtn(int drawableRes, int sizeDp) {
+        ImageButton btn = new ImageButton(this);
+        btn.setImageResource(drawableRes);
+        btn.setBackgroundColor(Color.TRANSPARENT);
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        btn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        if (sizeDp > 0) {
+            btn.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        }
         return btn;
+    }
+
+    private void showOverflowMenu(View anchor) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.parseColor("#242529"));
+        cardBg.setCornerRadius(dp(20));
+        cardBg.setStroke(dp(1), Color.parseColor("#26FFFFFF"));
+        card.setBackground(cardBg);
+        card.setPadding(0, dp(6), 0, dp(6));
+
+        PopupWindow popup = new PopupWindow(card, dp(248), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setElevation(dp(16));
+
+        // Top quick row (Back, Forward, Bookmark, Reload)
+        LinearLayout quick = new LinearLayout(this);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        quick.setGravity(Gravity.CENTER_VERTICAL);
+        quick.setPadding(dp(8), dp(6), dp(8), dp(8));
+
+        TextView qBack = makeMenuQuick("\u2190");
+        qBack.setOnClickListener(v -> { popup.dismiss(); if (webView != null && webView.canGoBack()) webView.goBack(); });
+        TextView qFwd = makeMenuQuick("\u2192");
+        qFwd.setOnClickListener(v -> { popup.dismiss(); if (webView != null && webView.canGoForward()) webView.goForward(); });
+        TextView qStar = makeMenuQuick("\u2606");
+        qStar.setOnClickListener(v -> {
+            popup.dismiss();
+            ShinziNotificationPlugin.sendBrowserEvent("bookmark", tabId, currentUrl, currentTitle, "");
+            Toast.makeText(this, "Saved to bookmarks", Toast.LENGTH_SHORT).show();
+        });
+        TextView qReload = makeMenuQuick("\u21bb");
+        qReload.setOnClickListener(v -> { popup.dismiss(); if (webView != null) webView.reload(); });
+        quick.addView(qBack);
+        quick.addView(qFwd);
+        quick.addView(qStar);
+        quick.addView(qReload);
+        card.addView(quick);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.parseColor("#1FFFFFFF"));
+        divider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        card.addView(divider);
+
+        card.addView(makeMenuItem("New tab", () -> { popup.dismiss(); sendActionAndFinish("newTab"); }));
+        card.addView(makeMenuItem("History", () -> { popup.dismiss(); sendActionAndFinish("history"); }));
+        card.addView(makeMenuItem("Downloads", () -> { popup.dismiss(); openDownloadsManager(); }));
+        card.addView(makeMenuItem("Translate to English", () -> { popup.dismiss(); translateCurrentToEnglish(); }));
+
+        // Desktop site row with checkbox (exact IMG-20261223-WA0006!)
+        LinearLayout deskRow = new LinearLayout(this);
+        deskRow.setOrientation(LinearLayout.HORIZONTAL);
+        deskRow.setGravity(Gravity.CENTER_VERTICAL);
+        deskRow.setPadding(dp(18), dp(8), dp(14), dp(8));
+        TextView deskLabel = new TextView(this);
+        deskLabel.setText("Desktop site");
+        deskLabel.setTextColor(Color.parseColor("#F3F4F6"));
+        deskLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        deskLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        CheckBox deskCheck = new CheckBox(this);
+        deskCheck.setChecked(desktopMode);
+        deskCheck.setClickable(false);
+        deskRow.addView(deskLabel);
+        deskRow.addView(deskCheck);
+        deskRow.setOnClickListener(v -> {
+            popup.dismiss();
+            toggleDesktopMode();
+        });
+        card.addView(deskRow);
+
+        card.addView(makeMenuItem("Share…", () -> { popup.dismiss(); openNativeShare(); }));
+        card.addView(makeMenuItem("Close page", () -> { popup.dismiss(); sendActionAndFinish("close"); }));
+
+        popup.showAtLocation(anchor, Gravity.BOTTOM | Gravity.END, dp(10), dp(66));
+    }
+
+    private TextView makeMenuQuick(String symbol) {
+        TextView tv = new TextView(this);
+        tv.setText(symbol);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        tv.setGravity(Gravity.CENTER);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(0, dp(38), 1f));
+        return tv;
+    }
+
+    private TextView makeMenuItem(String label, Runnable action) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(Color.parseColor("#F3F4F6"));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tv.setPadding(dp(18), dp(12), dp(18), dp(12));
+        tv.setOnClickListener(v -> action.run());
+        return tv;
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        sendSnapshotOnly();
     }
 
     @Override
@@ -275,7 +563,7 @@ public class ShinziBrowserActivity extends Activity {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
-            super.onBackPressed();
+            sendActionAndFinish("close");
         }
     }
 

@@ -280,6 +280,26 @@ public class MainActivity extends BridgeActivity {
         handleChatIntent(intent);
     }
 
+    @Override
+    public void onBackPressed() {
+        try {
+            WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+            if (wv != null) {
+                wv.evaluateJavascript("(function(){ var ev = new CustomEvent('shinzi:hardwareBack', { cancelable: true }); return !window.dispatchEvent(ev); })()", value -> {
+                    if ("true".equals(value)) {
+                        return; // Handled cleanly inside Shinzi Search / UI!
+                    }
+                    runOnUiThread(() -> {
+                        if (wv.canGoBack()) wv.goBack();
+                        else MainActivity.super.onBackPressed();
+                    });
+                });
+                return;
+            }
+        } catch (Exception ignored) {}
+        super.onBackPressed();
+    }
+
     private void handleChatIntent(Intent intent) {
         if (intent == null) return;
         Uri uri = intent.getData();

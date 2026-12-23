@@ -587,7 +587,8 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
 
 async function generateAiAnswer(
   query: string,
-  history: { role: 'user' | 'assistant'; content: string }[] = []
+  history: { role: 'user' | 'assistant'; content: string }[] = [],
+  imageData?: { base64: string; mimeType: string } | null
 ): Promise<{ answer: string; provider: string; sources: any[] }> {
   // Tiny 1.2s max budget for quick Wiki/web grounding — never stalls AI!
   let topSources: any[] = [];
@@ -640,12 +641,21 @@ async function generateAiAnswer(
 
   const callGemini = async (): Promise<{ answer: string; provider: string; sources: any[] }> => {
     if (!geminiKey) throw new Error('no_gemini_key');
+    const userParts: any[] = [{ text: query }];
+    if (imageData?.base64) {
+      userParts.push({
+        inlineData: {
+          mimeType: imageData.mimeType || 'image/jpeg',
+          data: imageData.base64,
+        },
+      });
+    }
     const contents = [
       ...history.slice(-6).map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: String(m.content || '').slice(0, 1000) }],
       })),
-      { role: 'user', parts: [{ text: query }] },
+      { role: 'user', parts: userParts },
     ];
     for (const model of ['gemini-flash-lite-latest', 'gemini-2.5-flash']) {
       const res = await fetchWithTimeout(
@@ -731,6 +741,15 @@ async function generateAiAnswer(
     throw new Error('or_failed');
   };
 
+  // When an image is attached, prioritize Gemini multimodal directly
+  if (imageData?.base64) {
+    try {
+      return await callGemini();
+    } catch {
+      throw new Error('Could not read the attached image right now. Please try again.');
+    }
+  }
+
   // Race all 3 providers in parallel — fastest live response wins immediately (always < 7s!)
   try {
     return await Promise.any([callGemini(), callGroq(), callOpenRouter()]);
@@ -756,22 +775,29 @@ export default {
     const mode = (url.searchParams.get('mode') || 'web').toLowerCase();
     let q = (url.searchParams.get('q') || '').trim();
     let history: { role: 'user' | 'assistant'; content: string }[] = [];
+    let imageData: { base64: string; mimeType: string } | null = null;
 
     if (request.method === 'POST') {
       try {
         const body: any = await request.json();
         if (!q && typeof body?.q === 'string') q = body.q.trim();
         if (Array.isArray(body?.history)) history = body.history;
+        if (body?.imageData?.base64) {
+          imageData = {
+            base64: String(body.imageData.base64),
+            mimeType: String(body.imageData.mimeType || 'image/jpeg'),
+          };
+        }
       } catch {}
     }
 
-    if (!q) {
+    if (!q && !imageData) {
       return jsonResponse({ ok: true, mode, q: '', results: [] }, 200, 60);
     }
 
     try {
       if (mode === 'ai') {
-        const ai = await generateAiAnswer(q, history);
+        const ai = await generateAiAnswer(q || 'Describe this image clearly.', history, imageData);
         return jsonResponse({ ok: true, mode: 'ai', q, ...ai }, 200, 0);
       }
       if (mode === 'suggest') {

@@ -5,17 +5,24 @@ import {
   ArrowUpLeft,
   Bookmark,
   BookmarkCheck,
+  Camera,
+  Check,
   Clock,
   Copy,
+  Download,
   ExternalLink,
   FolderPlus,
   Globe,
   History,
   Home,
   Image as ImageIcon,
+  Languages,
   LayoutGrid,
+  Menu,
   Mic,
+  Monitor,
   MoreVertical,
+  Paperclip,
   Play,
   Plus,
   RefreshCw,
@@ -23,6 +30,7 @@ import {
   Send,
   Share2,
   Sparkles,
+  SquarePen,
   Star,
   Trash2,
   Upload,
@@ -40,7 +48,9 @@ import {
   looksLikeUrl,
   makeId,
   TAB_GROUP_COLORS,
+  type AiAttachment,
   type AiChatMessage,
+  type AiThread,
   type ImageResult,
   type NewsResult,
   type SearchBookmark,
@@ -123,6 +133,7 @@ const TABS_KEY = 'shinzi_search_tabs_v1';
 const GROUPS_KEY = 'shinzi_search_groups_v1';
 const HISTORY_KEY = 'shinzi_search_history_v1';
 const BOOKMARKS_KEY = 'shinzi_search_bookmarks_v1';
+const AI_THREADS_KEY = 'shinzi_ai_threads_v1';
 
 const DEFAULT_SHORTCUT_SITES = [
   { title: 'Shinzi', url: 'https://www.shinzi.online', isShinzi: true },
@@ -217,6 +228,18 @@ export default function ShinziSearch() {
   const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([]);
   const [aiSending, setAiSending] = useState(false);
   const [aiFollowup, setAiFollowup] = useState('');
+  const [aiThreads, setAiThreads] = useState<AiThread[]>(() =>
+    readJson<AiThread[]>(AI_THREADS_KEY, [])
+  );
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [showAiDrawer, setShowAiDrawer] = useState(false);
+  const [aiDrawerSearch, setAiDrawerSearch] = useState('');
+  const [showAiAttach, setShowAiAttach] = useState(false);
+  const [aiAttachments, setAiAttachments] = useState<AiAttachment[]>([]);
+  const [desktopSitePref, setDesktopSitePref] = useState(false);
+  const aiGalleryRef = useRef<HTMLInputElement | null>(null);
+  const aiCameraRef = useRef<HTMLInputElement | null>(null);
+  const aiFileRef = useRef<HTMLInputElement | null>(null);
 
   // Detail sheets & Chrome-style Image Long-Press Menu (VID-20261222-WA0001)
   const [selectedImage, setSelectedImage] = useState<ImageResult | null>(null);
@@ -355,7 +378,7 @@ export default function ShinziSearch() {
       }
       setAiOverviewText(data.answer);
       setAiOverviewSources(Array.isArray(data.sources) ? data.sources : []);
-      setAiMessages([
+      const msgs: AiChatMessage[] = [
         { id: makeId('aiu'), role: 'user', content: clean },
         {
           id: makeId('aia'),
@@ -364,7 +387,17 @@ export default function ShinziSearch() {
           sources: Array.isArray(data.sources) ? data.sources : [],
           provider: data.provider,
         },
-      ]);
+      ];
+      setAiMessages(msgs);
+      if (!isHideMode) {
+        const tId = makeId('thr');
+        setActiveThreadId(tId);
+        setAiThreads((prev) => {
+          const next = [{ id: tId, title: clean.slice(0, 48), messages: msgs, updatedAt: Date.now() }, ...prev].slice(0, 60);
+          try { localStorage.setItem(AI_THREADS_KEY, JSON.stringify(next)); } catch {}
+          return next;
+        });
+      }
     } catch (err) {
       if (reqId !== aiReqIdRef.current) return;
       setAiOverviewError(
@@ -384,21 +417,31 @@ export default function ShinziSearch() {
 
   const sendAiFollowup = async (rawPrompt: string) => {
     const prompt = rawPrompt.trim();
-    if (!prompt || aiSending) return;
-    const userMsg: AiChatMessage = { id: makeId('aiu'), role: 'user', content: prompt };
+    const staged = [...aiAttachments];
+    if ((!prompt && staged.length === 0) || aiSending) return;
+    const displayPrompt = prompt || (staged[0]?.kind === 'image' ? 'Analyze this image' : `Explain ${staged[0]?.name || 'this file'}`);
+    const userMsg: AiChatMessage = {
+      id: makeId('aiu'),
+      role: 'user',
+      content: displayPrompt,
+      attachments: staged.length > 0 ? staged : undefined,
+    };
     const nextHistory = [...aiMessages, userMsg];
     setAiMessages(nextHistory);
     setAiFollowup('');
+    setAiAttachments([]);
     setAiSending(true);
+    const imgAtt = staged.find((a) => a.kind === 'image' && a.base64);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 16000);
+    const timer = setTimeout(() => controller.abort(), 18000);
     try {
       const res = await fetch('/api/search?mode=ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          q: prompt,
+          q: displayPrompt,
           history: aiMessages.map((m) => ({ role: m.role, content: m.content })),
+          ...(imgAtt?.base64 ? { imageData: { base64: imgAtt.base64, mimeType: imgAtt.mimeType } } : {}),
         }),
         signal: controller.signal,
       });
@@ -406,16 +449,40 @@ export default function ShinziSearch() {
       if (!res.ok || !data?.ok || !data?.answer) {
         throw new Error(data?.error || 'Could not generate reply');
       }
-      setAiMessages((prev) => [
-        ...prev,
-        {
-          id: makeId('aia'),
-          role: 'assistant',
-          content: data.answer,
-          sources: Array.isArray(data.sources) ? data.sources : [],
-          provider: data.provider,
-        },
-      ]);
+      const replyMsg: AiChatMessage = {
+        id: makeId('aia'),
+        role: 'assistant',
+        content: data.answer,
+        sources: Array.isArray(data.sources) ? data.sources : [],
+        provider: data.provider,
+      };
+      const updatedMsgs = [...nextHistory, replyMsg];
+      setAiMessages(updatedMsgs);
+      // Sync into AI Overview if same query
+      setAiOverviewText(data.answer);
+      setAiOverviewSources(Array.isArray(data.sources) ? data.sources : []);
+      setAiOverviewError(null);
+
+      // Save / update persistent AI conversation thread!
+      if (!isHideMode) {
+        const tId = activeThreadId || makeId('thr');
+        setActiveThreadId(tId);
+        setAiThreads((prev) => {
+          const exists = prev.some((t) => t.id === tId);
+          const thumb = imgAtt?.previewUrl || prev.find((t) => t.id === tId)?.thumb;
+          const updated: AiThread = {
+            id: tId,
+            title: exists ? prev.find((t) => t.id === tId)!.title : displayPrompt.slice(0, 48),
+            messages: updatedMsgs.map((m) => ({ ...m, attachments: m.attachments?.map((a) => ({ ...a, base64: undefined })) })),
+            thumb,
+            updatedAt: Date.now(),
+          };
+          const next = exists ? prev.map((t) => (t.id === tId ? updated : t)) : [updated, ...prev];
+          const trimmed = next.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 60);
+          try { localStorage.setItem(AI_THREADS_KEY, JSON.stringify(trimmed)); } catch {}
+          return trimmed;
+        });
+      }
     } catch (err) {
       setAiMessages((prev) => [
         ...prev,
@@ -435,6 +502,124 @@ export default function ShinziSearch() {
       setAiSending(false);
     }
   };
+
+  const handleStageAiFile = (file: File | undefined, kind: 'image' | 'file') => {
+    if (!file) return;
+    const isImg = kind === 'image' || file.type.startsWith('image/');
+    if (isImg) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
+        setAiAttachments((prev) => [
+          ...prev,
+          { id: makeId('att'), name: file.name, kind: 'image', mimeType: file.type || 'image/jpeg', previewUrl: dataUrl, base64 },
+        ]);
+      };
+      reader.readAsDataURL(file);
+    } else {
+      setAiAttachments((prev) => [
+        ...prev,
+        { id: makeId('att'), name: file.name, kind: 'file', mimeType: file.type || 'application/octet-stream' },
+      ]);
+    }
+  };
+
+  // Native ShinziBrowserActivity events (live preview snapshot + Bottom Nav actions!)
+  useEffect(() => {
+    const cap = (window as any).Capacitor;
+    const plugin = cap?.Plugins?.ShinziNotification;
+    if (!plugin?.addListener) return;
+    let handle: any = null;
+    try {
+      handle = plugin.addListener('onBrowserAction', (ev: any) => {
+        const { action, tabId: evTabId, url: evUrl, title: evTitle, preview } = ev || {};
+        if (evTabId && (evUrl || preview)) {
+          setNormalTabs((prev) =>
+            prev.map((t) =>
+              t.id === evTabId
+                ? {
+                    ...t,
+                    mode: 'webpage',
+                    url: evUrl || t.url,
+                    title: evTitle || t.title,
+                    favicon: evUrl ? getFaviconForUrl(evUrl) : t.favicon,
+                    preview: preview || t.preview,
+                    updatedAt: Date.now(),
+                  }
+                : t
+            )
+          );
+        }
+        if (action === 'home') {
+          if (!isHideMode) setWallpaperUrl(pickNextWallpaper());
+          setView('home');
+        } else if (action === 'history') {
+          setView('history');
+        } else if (action === 'newTab') {
+          const nt = createEmptyTab(false);
+          setNormalTabs((prev) => [...prev, nt]);
+          setIsHideMode(false);
+          setActiveNormalTabId(nt.id);
+          setWallpaperUrl(pickNextWallpaper());
+          setView('home');
+        } else if (action === 'tabs') {
+          setTabSection('normal');
+          setExpandedGroupId(null);
+          setView('tabs');
+        } else if (action === 'bookmark' && evUrl) {
+          setBookmarks((prev) =>
+            prev.some((b) => b.url === evUrl)
+              ? prev
+              : [{ id: makeId('bm'), title: evTitle || getDomainLabel(evUrl), url: evUrl, domain: getDomainLabel(evUrl), favicon: getFaviconForUrl(evUrl), kind: 'site', savedAt: Date.now() }, ...prev]
+          );
+        }
+      });
+    } catch {}
+    return () => {
+      try { handle?.remove?.(); } catch {}
+    };
+  }, [isHideMode]);
+
+  // Android Hardware Back handler — step back cleanly inside Shinzi Search instead of closing the app!
+  useEffect(() => {
+    const onBack = (e: Event) => {
+      if (showAiAttach) { e.preventDefault(); setShowAiAttach(false); return; }
+      if (showAiDrawer) { e.preventDefault(); setShowAiDrawer(false); return; }
+      if (groupModal) { e.preventDefault(); setGroupModal(null); return; }
+      if (ctxImage) { e.preventDefault(); setCtxImage(null); return; }
+      if (selectedImage) { e.preventDefault(); setSelectedImage(null); return; }
+      if (selectedVideo) { e.preventDefault(); setSelectedVideo(null); return; }
+      if (lensPreview) { e.preventDefault(); closeLens(); return; }
+      if (showVoice) { e.preventDefault(); stopVoice(); return; }
+      if (showMenu) { e.preventDefault(); setShowMenu(false); return; }
+      if (showTabsMenu) { e.preventDefault(); setShowTabsMenu(false); return; }
+      if (showTyping) { e.preventDefault(); setShowTyping(false); return; }
+      if (view === 'tabs' && expandedGroupId) { e.preventDefault(); setExpandedGroupId(null); return; }
+      if (view === 'webpage') {
+        e.preventDefault();
+        if (activeTab?.query) {
+          updateTab(activeTab.id, { mode: 'results' });
+          setView('results');
+        } else {
+          setView('home');
+        }
+        return;
+      }
+      if (view === 'results') {
+        e.preventDefault();
+        if (!isHideMode) setWallpaperUrl(pickNextWallpaper());
+        setView('home');
+        return;
+      }
+      if (view === 'tabs' || view === 'history' || view === 'bookmarks') {
+        e.preventDefault();
+        setView(activeTab?.mode || 'home');
+      }
+    };
+    window.addEventListener('shinzi:hardwareBack', onBack);
+    return () => window.removeEventListener('shinzi:hardwareBack', onBack);
+  }, [showAiAttach, showAiDrawer, groupModal, ctxImage, selectedImage, selectedVideo, lensPreview, showVoice, showMenu, showTabsMenu, showTyping, view, expandedGroupId, activeTab, isHideMode]);
 
   const fetchSearchMode = async (q: string, tab: SearchResultTab, force = false) => {
     const clean = q.trim();
@@ -542,9 +727,19 @@ export default function ShinziSearch() {
     if (isAndroidApp) {
       try {
         if (cap?.Plugins?.ShinziNotification?.openInShinziBrowser) {
+          let targetId = activeTab?.id;
+          if (!targetId) {
+            const nt = createEmptyTab(isHideMode);
+            targetId = nt.id;
+            if (isHideMode) { setHideTabs([nt]); setActiveHideTabId(nt.id); }
+            else { setNormalTabs([nt]); setActiveNormalTabId(nt.id); }
+          }
+          updateTab(targetId, { title: displayTitle, mode: 'webpage', url: safeUrl, favicon: fav }, isHideMode);
           await cap.Plugins.ShinziNotification.openInShinziBrowser({
             url: safeUrl,
             title: displayTitle,
+            tabId: targetId,
+            tabCount: isHideMode ? hideTabs.length : normalTabs.length,
           });
           return;
         }
@@ -1177,6 +1372,15 @@ export default function ShinziSearch() {
           style={isHideMode ? undefined : { backgroundImage: `url(${wallpaperUrl})` }}
         >
           {!isHideMode && <div className="shs-home-scrim" />}
+          {/* AI Conversations Hamburger Button (ONLY on Home & AI Mode!) */}
+          <button
+            type="button"
+            className="shs-ai-menu-btn"
+            aria-label="AI conversations"
+            onClick={() => setShowAiDrawer(true)}
+          >
+            <Menu size={20} />
+          </button>
           <div className="shs-home-inner">
             <h1 className="shs-wordmark">{isHideMode ? 'Shinzi Hide' : 'Shinzi'}</h1>
             {isHideMode && (
@@ -1377,6 +1581,20 @@ export default function ShinziSearch() {
             {/* AI MODE TAB */}
             {currentResultTab === 'ai' && (
               <div className="shs-ai-mode-wrap">
+                {/* Top-left AI History Drawer Trigger (ONLY in AI Mode + Home!) */}
+                <button
+                  type="button"
+                  className="shs-ai-menu-btn"
+                  aria-label="AI conversations"
+                  onClick={() => setShowAiDrawer(true)}
+                >
+                  <Menu size={20} />
+                </button>
+
+                {/* Hidden inputs for Gallery / Camera / Files (+ menu) */}
+                <input ref={aiGalleryRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => { handleStageAiFile(e.target.files?.[0], 'image'); e.target.value = ''; }} />
+                <input ref={aiCameraRef} type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={(e) => { handleStageAiFile(e.target.files?.[0], 'image'); e.target.value = ''; }} />
+                <input ref={aiFileRef} type="file" accept="*/*" style={{ display: 'none' }} onChange={(e) => { handleStageAiFile(e.target.files?.[0], 'file'); e.target.value = ''; }} />
                 {aiMessages.length === 0 && aiOverviewLoading && (
                   <>
                     <div className="shs-ai-user-bubble">{activeTab.query}</div>
@@ -1462,6 +1680,31 @@ export default function ShinziSearch() {
                   </div>
                 )}
 
+                {aiAttachments.length > 0 && (
+                  <div className="shs-ai-staged-tray">
+                    {aiAttachments.map((att) => (
+                      <div key={att.id} className={`shs-ai-staged-chip ${att.kind === 'image' ? 'img-only' : ''}`}>
+                        {att.kind === 'image' && att.previewUrl ? (
+                          <img src={att.previewUrl} alt={att.name} />
+                        ) : (
+                          <>
+                            <Paperclip size={15} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{att.name}</span>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className="shs-ai-staged-x"
+                          aria-label="Remove attachment"
+                          onClick={() => setAiAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <form
                   className="shs-ai-followup-bar"
                   onSubmit={(e) => {
@@ -1469,6 +1712,14 @@ export default function ShinziSearch() {
                     void sendAiFollowup(aiFollowup);
                   }}
                 >
+                  <button
+                    type="button"
+                    className="shs-ai-plus-btn"
+                    aria-label="Attach image, camera, or file"
+                    onClick={() => setShowAiAttach(true)}
+                  >
+                    <Plus size={19} />
+                  </button>
                   <input
                     value={aiFollowup}
                     placeholder="Ask a follow-up…"
@@ -2265,8 +2516,10 @@ export default function ShinziSearch() {
                             <X size={15} />
                           </button>
                         </div>
-                        <div className="shs-tab-card-body">
-                          {tab.mode === 'home' ? (
+                        <div className="shs-tab-card-body" style={tab.preview ? { padding: 0 } : undefined}>
+                          {tab.preview ? (
+                            <img src={tab.preview} alt={tab.title} className="shs-tab-snapshot" />
+                          ) : tab.mode === 'home' ? (
                             <>
                               <img src="/shinzi-mark.png" alt="" style={{ width: 34, height: 34, opacity: 0.85 }} />
                               <strong>Shinzi</strong>
@@ -2641,6 +2894,54 @@ export default function ShinziSearch() {
             </button>
             <button type="button" className="shs-menu-item" onClick={() => { setShowMenu(false); setView('history'); }}>
               <History size={19} /> History
+            </button>
+            <button
+              type="button"
+              className="shs-menu-item"
+              onClick={() => {
+                setShowMenu(false);
+                const plugin = (window as any).Capacitor?.Plugins?.ShinziNotification;
+                if (plugin?.openDownloads) {
+                  void plugin.openDownloads();
+                } else {
+                  showSnack('Downloads available in Android app');
+                }
+              }}
+            >
+              <Download size={19} /> Downloads
+            </button>
+            <button
+              type="button"
+              className="shs-menu-item"
+              onClick={() => {
+                setShowMenu(false);
+                if (activeTab?.url) {
+                  void openUrlInTab(
+                    `https://translate.google.com/translate?sl=auto&tl=en&u=${encodeURIComponent(activeTab.url)}`,
+                    `Translated • ${activeTab.title}`
+                  );
+                } else {
+                  showSnack('Open a webpage first to translate');
+                }
+              }}
+            >
+              <Languages size={19} /> Translate to English
+            </button>
+            <button
+              type="button"
+              className="shs-menu-item shs-menu-check-row"
+              onClick={() => {
+                const next = !desktopSitePref;
+                setDesktopSitePref(next);
+                showSnack(next ? 'Desktop site preference ON' : 'Desktop site preference OFF');
+              }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <Monitor size={19} /> Desktop site
+              </span>
+              <span className={`shs-menu-check-box ${desktopSitePref ? 'on' : ''}`}>
+                {desktopSitePref && <Check size={12} />}
+              </span>
             </button>
             <button type="button" className="shs-menu-item" onClick={deleteBrowsingData}>
               <Trash2 size={19} /> Delete browsing data
@@ -3071,6 +3372,140 @@ export default function ShinziSearch() {
                   {lensSaving ? 'Saving…' : 'Save to Drive'}
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========== AI THREADS SIDEBAR DRAWER (IMG-20261223-WA0002) ========== */}
+      {showAiDrawer && (
+        <div className="shs-ai-drawer-backdrop" onClick={() => setShowAiDrawer(false)}>
+          <div className="shs-ai-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="shs-ai-drawer-search">
+              <Search size={16} color="#9ca3af" />
+              <input
+                placeholder="Search threads"
+                value={aiDrawerSearch}
+                onChange={(e) => setAiDrawerSearch(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="shs-ai-new-thread-btn"
+              onClick={() => {
+                setShowAiDrawer(false);
+                setActiveThreadId(null);
+                setAiMessages([]);
+                setAiOverviewText('');
+                setAiOverviewSources([]);
+                setAiOverviewError(null);
+                setInputValue('');
+                setShowTyping(true);
+              }}
+            >
+              <SquarePen size={18} />
+              New thread
+            </button>
+            <div className="shs-ai-drawer-label">Recent</div>
+            <div className="shs-ai-drawer-list">
+              {aiThreads.filter((t) =>
+                aiDrawerSearch.trim()
+                  ? t.title.toLowerCase().includes(aiDrawerSearch.trim().toLowerCase())
+                  : true
+              ).length === 0 ? (
+                <div style={{ padding: '16px 12px', fontSize: 13, color: '#9ca3af' }}>
+                  Your AI conversations will be saved here.
+                </div>
+              ) : (
+                aiThreads
+                  .filter((t) =>
+                    aiDrawerSearch.trim()
+                      ? t.title.toLowerCase().includes(aiDrawerSearch.trim().toLowerCase())
+                      : true
+                  )
+                  .map((thr) => (
+                    <div
+                      key={thr.id}
+                      className={`shs-ai-thread-row ${activeThreadId === thr.id ? 'active' : ''}`}
+                      onClick={() => {
+                        setShowAiDrawer(false);
+                        setActiveThreadId(thr.id);
+                        setAiMessages(thr.messages);
+                        setAiOverviewQuery(thr.title);
+                        const lastAi = [...thr.messages].reverse().find((m) => m.role === 'assistant');
+                        setAiOverviewText(lastAi?.content || '');
+                        setAiOverviewSources(lastAi?.sources || []);
+                        let targetId = activeTab?.id;
+                        if (!targetId) {
+                          const nt = createEmptyTab(false);
+                          targetId = nt.id;
+                          setNormalTabs([nt]);
+                          setActiveNormalTabId(nt.id);
+                        }
+                        updateTab(targetId, { title: thr.title, mode: 'results', query: thr.title, resultTab: 'ai' }, false);
+                        setView('results');
+                      }}
+                    >
+                      <span>{thr.title}</span>
+                      {thr.thumb && <img src={thr.thumb} alt="" />}
+                      <button
+                        type="button"
+                        className="shs-icon-btn"
+                        style={{ width: 28, height: 28 }}
+                        aria-label="Delete thread"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAiThreads((prev) => {
+                            const next = prev.filter((x) => x.id !== thr.id);
+                            try { localStorage.setItem(AI_THREADS_KEY, JSON.stringify(next)); } catch {}
+                            return next;
+                          });
+                        }}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========== AI MODE + ATTACHMENT SHEET (Gallery / Camera / Files — Beta) ========== */}
+      {showAiAttach && (
+        <div className="shs-detail-backdrop" onClick={() => setShowAiAttach(false)}>
+          <div className="shs-ai-attach-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="shs-lens-handle" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px' }}>
+              <strong style={{ color: '#fff', fontSize: 15 }}>Add to Shinzi AI</strong>
+              <span className="shs-beta-pill">Beta</span>
+            </div>
+            <div className="shs-ai-attach-row">
+              <button
+                type="button"
+                className="shs-ai-attach-tile"
+                onClick={() => { setShowAiAttach(false); aiGalleryRef.current?.click(); }}
+              >
+                <ImageIcon size={24} />
+                <span>Gallery</span>
+              </button>
+              <button
+                type="button"
+                className="shs-ai-attach-tile"
+                onClick={() => { setShowAiAttach(false); aiCameraRef.current?.click(); }}
+              >
+                <Camera size={24} />
+                <span>Camera</span>
+              </button>
+              <button
+                type="button"
+                className="shs-ai-attach-tile"
+                onClick={() => { setShowAiAttach(false); aiFileRef.current?.click(); }}
+              >
+                <Paperclip size={24} />
+                <span>Files</span>
+              </button>
             </div>
           </div>
         </div>

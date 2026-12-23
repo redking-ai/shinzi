@@ -2411,3 +2411,322 @@
   border-color: #b5df82 !important;
   transform: translate(-50%, -50%) scale(1.04) !important;
 }
+
+/* ========== SMOOTH TRANSITIONS (VID-20261223-WA0003 & WA0004) ========== */
+@keyframes shs-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes shs-sheet-up {
+  from { transform: translateY(42px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes shs-tab-enter {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes shs-drawer-left {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes shs-zoom-in {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.shs-detail-backdrop {
+  animation: shs-fade-in 0.18s ease-out;
+}
+
+.shs-detail-sheet {
+  animation: shs-sheet-up 0.24s cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.shs-img-grid,
+.shs-video-list,
+.shs-shorts-grid,
+.shs-ai-mode-wrap {
+  animation: shs-tab-enter 0.22s ease-out;
+}
+
+.shs-tabs-view {
+  animation: shs-zoom-in 0.2s cubic-bezier(0.2, 0.8, 0.25, 1);
+}
+
+.shs-tab-snapshot {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  display: block;
+}
+
+/* ========== AI HAMBURGER BUTTON (Home & AI Mode ONLY — IMG-20261223-WA0000) ========== */
+.shs-ai-menu-btn {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 10px) + 8px);
+  left: 12px;
+  z-index: 50;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(20, 22, 26, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* ========== AI THREADS SIDEBAR (IMG-20261223-WA0002) ========== */
+.shs-ai-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 155;
+  background: rgba(0, 0, 0, 0.62);
+  display: flex;
+  animation: shs-fade-in 0.16s ease-out;
+}
+
+.shs-ai-drawer {
+  width: 82%;
+  max-width: 310px;
+  height: 100%;
+  background: #1b1c20;
+  display: flex;
+  flex-direction: column;
+  padding: calc(env(safe-area-inset-top, 12px) + 12px) 12px calc(18px + env(safe-area-inset-bottom, 0px));
+  gap: 10px;
+  box-shadow: 12px 0 40px rgba(0, 0, 0, 0.65);
+  animation: shs-drawer-left 0.22s cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.shs-ai-drawer-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  border-radius: 999px;
+  background: #272930;
+  padding: 0 14px;
+}
+
+.shs-ai-drawer-search input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #ffffff;
+  font-size: 14.5px;
+}
+
+.shs-ai-new-thread-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: none;
+  background: transparent;
+  color: #f3f4f6;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.shs-ai-new-thread-btn:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.shs-ai-drawer-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9ca3af;
+  padding: 6px 12px 2px;
+}
+
+.shs-ai-drawer-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shs-ai-thread-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  cursor: pointer;
+  color: #e5e7eb;
+}
+
+.shs-ai-thread-row.active {
+  background: #2c2f37;
+  color: #ffffff;
+}
+
+.shs-ai-thread-row span {
+  flex: 1;
+  min-width: 0;
+  font-size: 14.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shs-ai-thread-row img {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+/* ========== AI MODE + ATTACHMENT BAR & TRAY (IMG-20261223-WA0001) ========== */
+.shs-ai-plus-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.shs-ai-staged-tray {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(130px + env(safe-area-inset-bottom, 0px));
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 4px 2px;
+}
+
+.shs-ai-staged-chip {
+  position: relative;
+  flex-shrink: 0;
+  height: 58px;
+  min-width: 58px;
+  max-width: 170px;
+  border-radius: 12px;
+  background: #262930;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 4px;
+  color: #f3f4f6;
+  font-size: 12px;
+}
+
+.shs-ai-staged-chip.img-only {
+  padding: 0;
+  width: 58px;
+  overflow: visible;
+}
+
+.shs-ai-staged-chip img {
+  width: 56px;
+  height: 56px;
+  border-radius: 11px;
+  object-fit: cover;
+}
+
+.shs-ai-staged-x {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background: #ffffff;
+  color: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.shs-ai-attach-sheet {
+  background: #222328;
+  border-radius: 24px 24px 0 0;
+  padding: 12px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: shs-sheet-up 0.2s cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.shs-ai-attach-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.shs-ai-attach-tile {
+  border: none;
+  border-radius: 18px;
+  background: #2f3138;
+  color: #f3f4f6;
+  padding: 18px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.shs-beta-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(138, 180, 248, 0.16);
+  color: #8ab4f8;
+  border: 1px solid rgba(138, 180, 248, 0.35);
+}
+
+.shs-menu-check-row {
+  justify-content: space-between;
+}
+
+.shs-menu-check-box {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 2px solid #9ca3af;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: #000000;
+}
+
+.shs-menu-check-box.on {
+  background: #ffffff;
+  border-color: #ffffff;
+}
