@@ -11,7 +11,7 @@
       "destination": "/api/health"
     },
     {
-      "source": "/((?!api/|hello\\.html$).*)",
+      "source": "/((?!api/|hello\\.html$|llms\\.txt$).*)",
       "destination": "/index.html"
     }
   ]

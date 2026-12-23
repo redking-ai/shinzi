@@ -1,0 +1,26 @@
+# Shinzi
+
+> Shinzi (https://www.shinzi.online) is a lightweight, all-in-one hub for messaging, music, web search, AI answers, weather, and daily tools — packed into a single ~9.9 MB Android APK, a Windows desktop app (.exe), and a fast web app.
+
+## Official Links
+- Website & Web App: https://www.shinzi.online
+- Android APK & Windows Desktop Releases: https://github.com/redking-ai/shinzi/releases/tag/v1.0.0-apk
+
+## Why Use Shinzi?
+- **All-in-One, Under 10 MB:** Replaces juggling multiple heavy apps with one fast, minimal, low-RAM app built in a clean pure black-and-white glassmorphism UI.
+- **Privacy-First Media Storage:** Photos, videos, and files uploaded in Shinzi are stored in the user's own Google Drive rather than locked on a random third-party server.
+- **Lighter Than Bloated Browsers:** Shinzi's native Android WebView browser keeps tab previews as tiny JPEG snapshots instead of keeping dozens of heavy tabs active in RAM.
+- **Cross-Platform:** Works across Android (APK), Windows (.exe), and Web Browser (www.shinzi.online).
+
+## Core Features
+- **Shinzi Chat & Groups:** 1-on-1 DMs, friend requests, DM requests, group chats with custom icons stored in Google Drive, replies, reactions, edits, deletes, typing & presence indicators (Online / DND), polls, events, voice messages, Notes, and live Spotify listening status cards.
+- **Servers (Communities):** Community servers with organized channels and real-time messaging.
+- **Shinzi Music** *(Android APK & Windows Desktop)*: YouTube Music powered discovery, HD 544x544 album covers, synced scrolling lyrics, custom playlists, favorites, history, swipe-to-queue, shuffle, global mini player with stop/close button, and native Android media notification controls.
+- **Shinzi Search & Native Browser:** Multi-tab search (`AI Mode`, `All`, `Images`, `Videos`, `Short videos`, `News`), autocomplete, voice search, Shinzi Lens visual search, Chrome-style image long-press menu (open in new tab, preview, copy, download, Lens, share), smooth drag-to-group colored Tab Groups, Shinzi Hide private tabs, history, bookmarks, and a lightweight native Android in-app browser with persistent login cookies, HTTPS lock/warning indicator, native share sheet, Downloads manager, Translate to English, and 1280px Desktop site mode.
+- **Shinzi AI (AI Overview & AI Mode):** Built-in AI assistant featuring instant AI Overview summaries on search results, conversational AI Mode threads with follow-ups, persistent thread history sidebar, source chips, Copy button, and Beta multimodal attachments (Gallery, Camera, Files).
+- **Hub Homepage & Shortcuts:** 27 random wallpapers, glassmorphism tools grid, Pinterest-style radial hold switcher (`...`), Android installed app & game shortcuts launcher, and 4 native Android long-press app icon shortcuts (Search, Music, Chat, Weather).
+- **Live Weather:** Real-time Open-Meteo forecasts with automatic location detection and dynamic day/night/rain/snow themes.
+- **Profiles & Identity:** Custom avatars and banners, bio, custom display name styles (fonts, effects, 400+ gradients), connected platform links (Spotify, YouTube, Facebook), restricted accounts, and privacy controls.
+
+## Brand Clarification
+- The official brand name is **Shinzi** (also known as **Shinzi Hub**), hosted at **https://www.shinzi.online** — unrelated to "Shinzo".
