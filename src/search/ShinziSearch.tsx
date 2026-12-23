@@ -870,6 +870,24 @@ export default function ShinziSearch() {
     if (tab.mode === 'home' && !hide) {
       setWallpaperUrl(pickNextWallpaper());
     }
+    // On Android APK, reopen webpage tabs directly inside native ShinziBrowserActivity (never show iframe blocked card!)
+    if (tab.mode === 'webpage' && tab.url) {
+      const cap = (window as any).Capacitor;
+      const isAndroidApp =
+        Capacitor.isNativePlatform() ||
+        cap?.getPlatform?.() === 'android' ||
+        cap?.getPlatform?.() === 'ios' ||
+        /; wv\)/i.test(navigator.userAgent);
+      if (isAndroidApp && cap?.Plugins?.ShinziNotification?.openInShinziBrowser) {
+        void cap.Plugins.ShinziNotification.openInShinziBrowser({
+          url: tab.url,
+          title: tab.title || getDomainLabel(tab.url),
+          tabId: tab.id,
+          tabCount: hide ? hideTabs.length : normalTabs.length,
+        });
+        return;
+      }
+    }
     setView(tab.mode);
     if (tab.mode === 'results' && tab.query) {
       void fetchSearchMode(tab.query, tab.resultTab || 'all');
@@ -1728,7 +1746,12 @@ export default function ShinziSearch() {
                   <button type="button" className="shs-icon-btn" onClick={startVoice} aria-label="Voice">
                     <Mic size={18} />
                   </button>
-                  <button type="submit" className="shs-ai-send-btn" disabled={aiSending} aria-label="Send">
+                  <button
+                    type="submit"
+                    className="shs-ai-send-btn"
+                    disabled={aiSending || (!aiFollowup.trim() && aiAttachments.length === 0)}
+                    aria-label="Send"
+                  >
                     <Send size={16} />
                   </button>
                 </form>

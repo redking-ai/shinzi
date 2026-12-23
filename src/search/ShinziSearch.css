@@ -2120,6 +2120,13 @@
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+  transition: background 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+}
+
+.shs-ai-send-btn:disabled {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.36);
+  cursor: default;
 }
 
 /* ========== BLOCKED SITE CLEAN CARD (ERR_BLOCKED_BY_RESPONSE fix) ========== */

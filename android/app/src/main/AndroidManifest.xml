@@ -50,7 +50,7 @@
 
         <activity
             android:name=".ShinziBrowserActivity"
-            android:theme="@style/AppTheme.NoActionBar"
+            android:theme="@android:style/Theme.Material.NoActionBar"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:exported="false" />
 

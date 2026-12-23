@@ -149,14 +149,48 @@ public class ShinziBrowserActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    private String toDesktopUrl(String url) {
+        if (url == null) return "";
+        try {
+            Uri uri = Uri.parse(url);
+            String host = uri.getHost();
+            if (host == null) return url;
+            String lower = host.toLowerCase();
+            if (lower.equals("m.youtube.com")) {
+                return url.replaceFirst("(?i)://m\\.youtube\\.com", "://www.youtube.com")
+                        + (url.contains("app=desktop") ? "" : (url.contains("?") ? "&app=desktop" : "?app=desktop"));
+            }
+            if (lower.equals("m.facebook.com")) {
+                return url.replaceFirst("(?i)://m\\.facebook\\.com", "://www.facebook.com");
+            }
+            if (lower.endsWith(".m.wikipedia.org")) {
+                return url.replaceFirst("(?i)\\.m\\.wikipedia\\.org", ".wikipedia.org");
+            }
+            if (lower.startsWith("m.")) {
+                return url.replaceFirst("(?i)://m\\.", "://www.");
+            }
+        } catch (Exception ignored) {}
+        return url;
+    }
+
     private void toggleDesktopMode() {
         if (webView == null) return;
         desktopMode = !desktopMode;
         WebSettings s = webView.getSettings();
         s.setUserAgentString(desktopMode ? DESKTOP_UA : mobileUserAgent);
-        s.setUseWideViewPort(desktopMode || true);
+        s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
-        webView.reload();
+        if (desktopMode) {
+            String desktopUrl = toDesktopUrl(currentUrl);
+            currentUrl = desktopUrl;
+            updateSecurityUi(currentUrl);
+            webView.loadUrl(desktopUrl);
+        } else {
+            String mobileUrl = currentUrl.replace("?app=desktop", "").replace("&app=desktop", "");
+            currentUrl = mobileUrl;
+            updateSecurityUi(currentUrl);
+            webView.loadUrl(mobileUrl);
+        }
         Toast.makeText(this, desktopMode ? "Desktop site ON" : "Desktop site OFF", Toast.LENGTH_SHORT).show();
     }
 
@@ -229,6 +263,7 @@ public class ShinziBrowserActivity extends Activity {
         urlPill.setLayoutParams(pillLp);
 
         securityIcon = new ImageView(this);
+        securityIcon.setBackgroundColor(Color.TRANSPARENT);
         securityIcon.setImageResource(R.drawable.ic_br_lock);
         LinearLayout.LayoutParams secLp = new LinearLayout.LayoutParams(dp(16), dp(16));
         secLp.setMargins(0, 0, dp(8), 0);
@@ -236,6 +271,7 @@ public class ShinziBrowserActivity extends Activity {
         urlPill.addView(securityIcon);
 
         urlTextView = new TextView(this);
+        urlTextView.setBackgroundColor(Color.TRANSPARENT);
         urlTextView.setTextColor(Color.parseColor("#F3F4F6"));
         urlTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         urlTextView.setSingleLine(true);
@@ -395,6 +431,7 @@ public class ShinziBrowserActivity extends Activity {
 
         // Center rounded + button
         FrameLayout plusWrap = new FrameLayout(this);
+        plusWrap.setBackgroundColor(Color.TRANSPARENT);
         plusWrap.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1f));
         ImageButton plusBtn = new ImageButton(this);
         plusBtn.setImageResource(R.drawable.ic_br_plus);
@@ -413,6 +450,7 @@ public class ShinziBrowserActivity extends Activity {
 
         // Tab count box button
         FrameLayout tabsWrap = new FrameLayout(this);
+        tabsWrap.setBackgroundColor(Color.TRANSPARENT);
         tabsWrap.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1f));
         TextView tabBadge = new TextView(this);
         tabBadge.setText(String.valueOf(tabCount));
@@ -534,6 +572,7 @@ public class ShinziBrowserActivity extends Activity {
 
     private TextView makeMenuQuick(String symbol) {
         TextView tv = new TextView(this);
+        tv.setBackgroundColor(Color.TRANSPARENT);
         tv.setText(symbol);
         tv.setTextColor(Color.WHITE);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
@@ -544,6 +583,7 @@ public class ShinziBrowserActivity extends Activity {
 
     private TextView makeMenuItem(String label, Runnable action) {
         TextView tv = new TextView(this);
+        tv.setBackgroundColor(Color.TRANSPARENT);
         tv.setText(label);
         tv.setTextColor(Color.parseColor("#F3F4F6"));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
