@@ -108,41 +108,78 @@ async function generateShinziReply(userText: string): Promise<string> {
   }
 }
 
-async function sendInstagramReply(recipientId: string, text: string): Promise<boolean> {
+// Non-secret in-memory diagnostic status (reset on cold start)
+let lastDebug: Record<string, any> = {
+  note: 'No webhook POST received yet on this instance',
+};
+
+async function sendInstagramReply(
+  recipientId: string,
+  igAccountId: string,
+  text: string
+): Promise<{ ok: boolean; status: number; endpoint: string; error?: string }> {
   const token = (process.env.IG_ACCESS_TOKEN || '').trim();
-  if (!token || !recipientId || !text) return false;
+  if (!token || !recipientId || !text) {
+    return { ok: false, status: 0, endpoint: 'none', error: !token ? 'missing_IG_ACCESS_TOKEN' : 'missing_recipient_or_text' };
+  }
 
   const payload = JSON.stringify({
     recipient: { id: recipientId },
     message: { text: text.slice(0, 950) },
   });
 
-  // Support both Instagram Login tokens (graph.instagram.com) and Facebook Login tokens (graph.facebook.com)
   const endpoints = [
-    `https://graph.instagram.com/v21.0/me/messages?access_token=${encodeURIComponent(token)}`,
-    `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(token)}`,
-  ];
+    igAccountId ? `https://graph.instagram.com/v21.0/${igAccountId}/messages` : '',
+    `https://graph.instagram.com/v21.0/me/messages`,
+    igAccountId ? `https://graph.facebook.com/v21.0/${igAccountId}/messages` : '',
+    `https://graph.facebook.com/v21.0/me/messages`,
+  ].filter(Boolean);
+
+  let lastStatus = 0;
+  let lastErr = '';
+  let lastEp = '';
 
   for (const endpoint of endpoints) {
+    lastEp = endpoint;
     try {
       const res = await fetchWithTimeout(
-        endpoint,
+        `${endpoint}?access_token=${encodeURIComponent(token)}`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
           body: payload,
         },
         5000
       );
-      if (res.ok) return true;
-    } catch {}
+      lastStatus = res.status;
+      if (res.ok) return { ok: true, status: res.status, endpoint };
+      try {
+        const errBody = await res.text();
+        lastErr = errBody.slice(0, 220);
+      } catch {}
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : 'fetch_failed';
+    }
   }
-  return false;
+  return { ok: false, status: lastStatus, endpoint: lastEp, error: lastErr };
 }
 
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+
+    // 0. Safe non-secret status check (GET ?action=ig_webhook&status=1)
+    if (request.method === 'GET' && url.searchParams.get('status') === '1') {
+      return Response.json({
+        ok: true,
+        hasToken: Boolean((process.env.IG_ACCESS_TOKEN || '').trim()),
+        hasVerifyToken: Boolean((process.env.IG_VERIFY_TOKEN || '').trim()),
+        lastDebug,
+      });
+    }
 
     // 1. Meta Webhook Verification (GET)
     if (request.method === 'GET') {
@@ -165,20 +202,58 @@ export default {
       try {
         const body: any = await request.json();
         const entries = Array.isArray(body?.entry) ? body.entry : [];
+        let handled = 0;
+
+        lastDebug = {
+          at: new Date().toISOString(),
+          object: body?.object || '',
+          entryCount: entries.length,
+          hasMessaging: Boolean(entries[0]?.messaging?.length),
+          hasChanges: Boolean(entries[0]?.changes?.length),
+          changeField: entries[0]?.changes?.[0]?.field || '',
+        };
 
         for (const entry of entries) {
+          const igAccountId = String(entry?.id || '');
           const messaging = Array.isArray(entry?.messaging) ? entry.messaging : [];
           for (const event of messaging) {
-            if (event?.message?.is_echo) continue;
+            if (event?.message?.is_echo) {
+              lastDebug.skipped = 'echo';
+              continue;
+            }
             const senderId = String(event?.sender?.id || '');
             const text = String(event?.message?.text || '').trim();
+            if (!senderId || !text) {
+              lastDebug.skipped = 'no_sender_or_text';
+              continue;
+            }
+
+            handled++;
+            const reply = await generateShinziReply(text);
+            const sent = await sendInstagramReply(senderId, igAccountId, reply);
+            lastDebug.sendResult = sent;
+          }
+
+          // Also support newer Instagram webhook format (entry[].changes[].value)
+          const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+          for (const ch of changes) {
+            if (ch?.field !== 'messages') continue;
+            const val = ch?.value || {};
+            if (val?.message?.is_echo) continue;
+            const senderId = String(val?.sender?.id || '');
+            const text = String(val?.message?.text || '').trim();
             if (!senderId || !text) continue;
 
+            handled++;
             const reply = await generateShinziReply(text);
-            await sendInstagramReply(senderId, reply);
+            const sent = await sendInstagramReply(senderId, igAccountId, reply);
+            lastDebug.sendResult = sent;
           }
         }
-      } catch {}
+        lastDebug.handled = handled;
+      } catch (err) {
+        lastDebug = { at: new Date().toISOString(), parseErr: err instanceof Error ? err.message : 'err' };
+      }
 
       // Always return 200 OK to Meta
       return Response.json({ ok: true });
