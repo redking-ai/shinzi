@@ -614,7 +614,8 @@ export default function ShinziSearch() {
       }
       if (view === 'tabs' || view === 'history' || view === 'bookmarks') {
         e.preventDefault();
-        setView(activeTab?.mode || 'home');
+        if (activeTab) openExistingTab(activeTab);
+        else setView('home');
       }
     };
     window.addEventListener('shinzi:hardwareBack', onBack);
@@ -2604,7 +2605,7 @@ export default function ShinziSearch() {
       {view === 'history' && (
         <div className="shs-list-view">
           <div className="shs-list-head">
-            <button type="button" className="shs-icon-btn" onClick={() => setView(activeTab?.mode || 'home')}>
+            <button type="button" className="shs-icon-btn" onClick={() => { if (activeTab) openExistingTab(activeTab); else setView('home'); }}>
               <ArrowLeft size={20} />
             </button>
             <h2>History</h2>
@@ -2659,7 +2660,7 @@ export default function ShinziSearch() {
       {view === 'bookmarks' && (
         <div className="shs-list-view">
           <div className="shs-list-head">
-            <button type="button" className="shs-icon-btn" onClick={() => setView(activeTab?.mode || 'home')}>
+            <button type="button" className="shs-icon-btn" onClick={() => { if (activeTab) openExistingTab(activeTab); else setView('home'); }}>
               <ArrowLeft size={20} />
             </button>
             <h2>Bookmarks</h2>

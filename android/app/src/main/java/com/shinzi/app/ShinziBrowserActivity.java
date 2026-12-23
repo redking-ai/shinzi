@@ -173,6 +173,22 @@ public class ShinziBrowserActivity extends Activity {
         return url;
     }
 
+    private void applyDesktopViewportIfNeeded(WebView view) {
+        if (!desktopMode || view == null) return;
+        try {
+            int widthDp = Math.max(320, getResources().getConfiguration().screenWidthDp);
+            float scale = Math.max(0.25f, Math.min(1.0f, (float) widthDp / 1280f));
+            String js = "(function(){"
+                    + "var meta = document.querySelector('meta[name=\"viewport\"]');"
+                    + "if (!meta) { meta = document.createElement('meta'); meta.name = 'viewport'; document.head.appendChild(meta); }"
+                    + "meta.setAttribute('content', 'width=1280, initial-scale=" + String.format(java.util.Locale.US, "%.2f", scale) + ", minimum-scale=0.2, maximum-scale=5.0, user-scalable=yes');"
+                    + "document.documentElement.style.minWidth = '1280px';"
+                    + "if (document.body) document.body.style.minWidth = '1280px';"
+                    + "})();";
+            view.evaluateJavascript(js, null);
+        } catch (Throwable ignored) {}
+    }
+
     private void toggleDesktopMode() {
         if (webView == null) return;
         desktopMode = !desktopMode;
@@ -180,18 +196,24 @@ public class ShinziBrowserActivity extends Activity {
         s.setUserAgentString(desktopMode ? DESKTOP_UA : mobileUserAgent);
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
+        s.setSupportZoom(true);
+        s.setTextZoom(100);
         if (desktopMode) {
+            int widthDp = Math.max(320, getResources().getConfiguration().screenWidthDp);
+            int initScale = Math.max(25, Math.min(100, Math.round(((float) widthDp / 1280f) * 100f)));
+            webView.setInitialScale(initScale);
             String desktopUrl = toDesktopUrl(currentUrl);
             currentUrl = desktopUrl;
             updateSecurityUi(currentUrl);
             webView.loadUrl(desktopUrl);
         } else {
+            webView.setInitialScale(0);
             String mobileUrl = currentUrl.replace("?app=desktop", "").replace("&app=desktop", "");
             currentUrl = mobileUrl;
             updateSecurityUi(currentUrl);
             webView.loadUrl(mobileUrl);
         }
-        Toast.makeText(this, desktopMode ? "Desktop site ON" : "Desktop site OFF", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, desktopMode ? "Desktop site ON (1280px)" : "Desktop site OFF", Toast.LENGTH_SHORT).show();
     }
 
     @Override
@@ -387,6 +409,7 @@ public class ShinziBrowserActivity extends Activity {
                     currentUrl = url;
                     updateSecurityUi(url);
                 }
+                applyDesktopViewportIfNeeded(view);
                 String t = view.getTitle();
                 if (t != null && !t.isEmpty()) currentTitle = t;
             }
