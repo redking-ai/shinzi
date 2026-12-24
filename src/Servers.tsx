@@ -660,7 +660,7 @@ export default function Servers({
   const [channelSendBusy, setChannelSendBusy] = useState(false);
   const [showChannelAttachMenu, setShowChannelAttachMenu] = useState(false);
   const [senderProfiles, setSenderProfiles] = useState<
-    Record<string, { displayName: string; avatarUrl?: string; displayNameStyle?: any }>
+    Record<string, { displayName: string; avatarUrl?: string; displayNameStyle?: any; serverProfiles?: Record<string, any> }>
   >({});
   const [assetFileMap, setAssetFileMap] = useState<Record<string, string>>({});
   const [showChannelEmojiPicker, setShowChannelEmojiPicker] = useState(false);
@@ -1223,6 +1223,7 @@ export default function Servers({
               uid,
               displayName: data.displayName || data.username || 'User',
               displayNameStyle: data.displayNameStyle,
+              serverProfiles: data.serverProfiles || undefined,
               avatarUrl,
             };
           }
@@ -1240,6 +1241,7 @@ export default function Servers({
             next[res.uid] = {
               displayName: res.displayName,
               displayNameStyle: res.displayNameStyle,
+              serverProfiles: res.serverProfiles,
               avatarUrl: res.avatarUrl,
             };
           }
@@ -1618,8 +1620,12 @@ export default function Servers({
         const snap = await getDoc(doc(db, 'users', uid));
         if (snap.exists()) {
           const d = snap.data();
+          const srvPersona = activeServer?.id ? d.serverProfiles?.[activeServer.id] : null;
+          if (d.photoURL && typeof window !== 'undefined') {
+            try { localStorage.setItem('shinzi_avatar_' + uid, d.photoURL); } catch {}
+          }
           const cachedAvatar = typeof window !== 'undefined' ? localStorage.getItem('shinzi_avatar_' + uid) : null;
-          let avatarUrl = cachedAvatar || d.photoURL || '';
+          let avatarUrl = srvPersona?.photoURL || d.photoURL || cachedAvatar || '';
           if (!avatarUrl && d.profileAssetId) {
             avatarUrl = `/api/avatar?assetId=${encodeURIComponent(d.profileAssetId)}`;
           }
@@ -1635,7 +1641,7 @@ export default function Servers({
           setServerMemberProfiles((prev) => ({
             ...prev,
             [uid]: {
-              displayName: d.displayName || d.username || 'User',
+              displayName: srvPersona?.nickname || d.displayName || d.username || 'User',
               avatarUrl,
               isOnline: d.isOnline || false,
             },

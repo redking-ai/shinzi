@@ -6578,33 +6578,45 @@ const handleSearchMessage = async (target: Rec) => {
                 />
               ) : (
                 <div className="shc-recent-list">
-                  {recentUserSearches.map((item) => (
-                    <div key={item.id} className="shc-search-user-row">
+                  {recentUserSearches.map((item) => {
+                    const live =
+                      userLiveProfiles[item.id] ||
+                      friends.find((f) => f.id === item.id || f.uid === item.id);
+                    const merged = {
+                      ...item,
+                      displayName: live?.displayName || item.displayName,
+                      username: live?.username || item.username,
+                      photoURL: live?.photoURL || item.photoURL,
+                      profileAssetId: live?.profileAssetId || item.profileAssetId,
+                      displayNameStyle: live?.displayNameStyle || item.displayNameStyle,
+                    };
+                    return (
+                    <div key={merged.id} className="shc-search-user-row">
                       <button
                         type="button"
                         className="shc-search-profile-trigger"
                         onClick={() => {
-                          saveToRecentSearches(item);
-                          openUserProfile(item.id);
+                          saveToRecentSearches(merged);
+                          openUserProfile(merged.id);
                         }}
                       >
                         <UserAvatar
-                          uid={item.id}
-                          name={item.displayName || item.username}
-                          photoURL={item.photoURL}
-                          profileAssetId={item.profileAssetId}
+                          uid={merged.id}
+                          name={merged.displayName || merged.username}
+                          photoURL={merged.photoURL}
+                          profileAssetId={merged.profileAssetId}
                           size="md"
                         />
                         <span className="shc-person-info">
                           <strong>
                             {renderStyledDisplayName(
-                              cleanRawText(item.displayName || item.username || 'User'),
-                              item.displayNameStyle
+                              cleanRawText(merged.displayName || merged.username || 'User'),
+                              merged.displayNameStyle
                             )}
                           </strong>
-                          {item.username && (
+                          {merged.username && (
                             <span className="shc-person-username">
-                              {item.username.replace(/^@/, '')}
+                              {merged.username.replace(/^@/, '')}
                             </span>
                           )}
                         </span>
@@ -6614,14 +6626,15 @@ const handleSearchMessage = async (target: Rec) => {
                         className="shc-recent-remove-btn"
                         onClick={(e) => {
                           e.stopPropagation();
-                          removeFromRecentSearches(item.id);
+                          removeFromRecentSearches(merged.id);
                         }}
                         aria-label="Remove from recent searches"
                       >
                         <X size={18} />
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

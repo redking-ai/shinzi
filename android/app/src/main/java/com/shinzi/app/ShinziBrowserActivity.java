@@ -1,9 +1,13 @@
 package com.shinzi.app;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.app.DownloadManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -18,10 +22,13 @@ import android.text.TextUtils;
 import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.SslErrorHandler;
 import android.webkit.URLUtil;
@@ -31,14 +38,19 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.net.URLEncoder;
@@ -108,7 +120,323 @@ public class ShinziBrowserActivity extends Activity {
         }
     }
 
+    private static final String MEMORY_PREFS = "shinzi_browser_memory";
+    private static final String MEMORY_KEY = "entries";
+
+    private void saveToMemory(String url, String title) {
+        if (url == null || url.trim().isEmpty()) return;
+        String cleanUrl = url.trim();
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) return;
+        try {
+            SharedPreferences prefs = getSharedPreferences(MEMORY_PREFS, MODE_PRIVATE);
+            JSONArray existing = new JSONArray(prefs.getString(MEMORY_KEY, "[]"));
+            JSONArray next = new JSONArray();
+            JSONObject entry = new JSONObject();
+            entry.put("url", cleanUrl);
+            entry.put("title", (title != null && !title.trim().isEmpty()) ? title.trim() : formatHost(cleanUrl));
+            entry.put("at", System.currentTimeMillis());
+            next.put(entry);
+            for (int i = 0; i < existing.length() && next.length() < 60; i++) {
+                JSONObject item = existing.optJSONObject(i);
+                if (item != null && !cleanUrl.equals(item.optString("url"))) {
+                    next.put(item);
+                }
+            }
+            prefs.edit().putString(MEMORY_KEY, next.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private JSONArray loadMemory() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(MEMORY_PREFS, MODE_PRIVATE);
+            return new JSONArray(prefs.getString(MEMORY_KEY, "[]"));
+        } catch (Exception ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private void clearMemory() {
+        try {
+            getSharedPreferences(MEMORY_PREFS, MODE_PRIVATE).edit().remove(MEMORY_KEY).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private String normalizeUrlOrSearch(String input) {
+        String q = input == null ? "" : input.trim();
+        if (q.isEmpty()) return "";
+        if (q.startsWith("http://") || q.startsWith("https://")) return q;
+        if (!q.contains(" ") && q.contains(".")) return "https://" + q;
+        try {
+            return "https://www.google.com/search?q=" + URLEncoder.encode(q, "UTF-8");
+        } catch (Exception e) {
+            return "https://www.google.com/search?q=" + q;
+        }
+    }
+
+    private void copyCurrentUrl() {
+        try {
+            ClipboardManager cb = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cb != null) {
+                cb.setPrimaryClip(ClipData.newPlainText("URL", currentUrl));
+                Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void showUrlEditorDialog() {
+        Dialog dialog = new Dialog(this, android.R.style.Theme_Black_NoTitleBar);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            w.setBackgroundDrawable(new ColorDrawable(Color.parseColor("#141517")));
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundColor(Color.parseColor("#141517"));
+        container.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        // Top search/edit bar
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(Color.parseColor("#1C1E24"));
+        bar.setPadding(dp(6), dp(8), dp(10), dp(8));
+
+        ImageButton closeBtn = makeIconBtn(R.drawable.ic_br_back, 42);
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        bar.addView(closeBtn);
+
+        EditText input = new EditText(this);
+        input.setHint("Search or type URL");
+        input.setHintTextColor(Color.parseColor("#9CA3AF"));
+        input.setTextColor(Color.WHITE);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        input.setSingleLine(true);
+        input.setImeOptions(EditorInfo.IME_ACTION_GO);
+        input.setPadding(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable inBg = new GradientDrawable();
+        inBg.setColor(Color.parseColor("#2A2D35"));
+        inBg.setCornerRadius(dp(22));
+        input.setBackground(inBg);
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        inLp.setMargins(dp(4), 0, dp(6), 0);
+        input.setLayoutParams(inLp);
+
+        Runnable submit = () -> {
+            String target = normalizeUrlOrSearch(input.getText().toString());
+            if (!target.isEmpty() && webView != null) {
+                currentUrl = target;
+                updateSecurityUi(currentUrl);
+                webView.loadUrl(target);
+                dialog.dismiss();
+            }
+        };
+
+        input.setOnEditorActionListener((tv, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                submit.run();
+                return true;
+            }
+            return false;
+        });
+        bar.addView(input);
+
+        TextView goBtn = new TextView(this);
+        goBtn.setText("Go");
+        goBtn.setTextColor(Color.parseColor("#818CF8"));
+        goBtn.setTypeface(null, Typeface.BOLD);
+        goBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        goBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        goBtn.setOnClickListener(v -> submit.run());
+        bar.addView(goBtn);
+
+        container.addView(bar);
+
+        // Current page card with Share, Copy, and Pencil (Edit URL)
+        LinearLayout pageCard = new LinearLayout(this);
+        pageCard.setOrientation(LinearLayout.HORIZONTAL);
+        pageCard.setGravity(Gravity.CENTER_VERTICAL);
+        pageCard.setPadding(dp(14), dp(12), dp(10), dp(12));
+        GradientDrawable pcBg = new GradientDrawable();
+        pcBg.setColor(Color.parseColor("#202229"));
+        pcBg.setCornerRadius(dp(16));
+        pageCard.setBackground(pcBg);
+        LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        pcLp.setMargins(dp(12), dp(12), dp(12), dp(8));
+        pageCard.setLayoutParams(pcLp);
+
+        LinearLayout infoCol = new LinearLayout(this);
+        infoCol.setOrientation(LinearLayout.VERTICAL);
+        infoCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView pTitle = new TextView(this);
+        pTitle.setText(currentTitle != null && !currentTitle.isEmpty() ? currentTitle : formatHost(currentUrl));
+        pTitle.setTextColor(Color.WHITE);
+        pTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        pTitle.setTypeface(null, Typeface.BOLD);
+        pTitle.setSingleLine(true);
+        pTitle.setEllipsize(TextUtils.TruncateAt.END);
+        infoCol.addView(pTitle);
+
+        TextView pUrl = new TextView(this);
+        pUrl.setText(currentUrl);
+        pUrl.setTextColor(Color.parseColor("#9CA3AF"));
+        pUrl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        pUrl.setSingleLine(true);
+        pUrl.setEllipsize(TextUtils.TruncateAt.END);
+        infoCol.addView(pUrl);
+        pageCard.addView(infoCol);
+
+        ImageButton shareAction = makeIconBtn(R.drawable.ic_br_share, 38);
+        shareAction.setOnClickListener(v -> { dialog.dismiss(); openNativeShare(); });
+        pageCard.addView(shareAction);
+
+        TextView copyAction = makeQuickActionChip("\u2398", "Copy");
+        copyAction.setOnClickListener(v -> copyCurrentUrl());
+        pageCard.addView(copyAction);
+
+        TextView editAction = makeQuickActionChip("\u270e", "Edit URL");
+        editAction.setOnClickListener(v -> {
+            input.setText(currentUrl);
+            input.setSelection(currentUrl.length());
+            input.requestFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+        });
+        pageCard.addView(editAction);
+
+        container.addView(pageCard);
+
+        // Memory header (persistent closed tabs & visited pages)
+        LinearLayout memHeader = new LinearLayout(this);
+        memHeader.setOrientation(LinearLayout.HORIZONTAL);
+        memHeader.setGravity(Gravity.CENTER_VERTICAL);
+        memHeader.setPadding(dp(16), dp(12), dp(16), dp(6));
+
+        TextView memTitle = new TextView(this);
+        memTitle.setText("Memory (visited & closed tabs)");
+        memTitle.setTextColor(Color.parseColor("#9CA3AF"));
+        memTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        memTitle.setTypeface(null, Typeface.BOLD);
+        memTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        memHeader.addView(memTitle);
+
+        TextView clearBtn = new TextView(this);
+        clearBtn.setText("Clear");
+        clearBtn.setTextColor(Color.parseColor("#F87171"));
+        clearBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        clearBtn.setPadding(dp(8), dp(4), dp(4), dp(4));
+        memHeader.addView(clearBtn);
+        container.addView(memHeader);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        ));
+        LinearLayout memList = new LinearLayout(this);
+        memList.setOrientation(LinearLayout.VERTICAL);
+        memList.setPadding(dp(12), 0, dp(12), dp(16));
+
+        JSONArray mem = loadMemory();
+        if (mem.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("No saved pages in Memory yet.");
+            empty.setTextColor(Color.parseColor("#6B7280"));
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            empty.setPadding(dp(8), dp(14), dp(8), dp(14));
+            memList.addView(empty);
+        } else {
+            for (int i = 0; i < mem.length(); i++) {
+                JSONObject item = mem.optJSONObject(i);
+                if (item == null) continue;
+                String mUrl = item.optString("url", "");
+                String mTitle = item.optString("title", formatHost(mUrl));
+                if (mUrl.isEmpty()) continue;
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                GradientDrawable rBg = new GradientDrawable();
+                rBg.setColor(Color.parseColor("#1C1E24"));
+                rBg.setCornerRadius(dp(12));
+                row.setBackground(rBg);
+                LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                rLp.setMargins(0, dp(4), 0, dp(4));
+                row.setLayoutParams(rLp);
+
+                TextView t1 = new TextView(this);
+                t1.setText(mTitle);
+                t1.setTextColor(Color.parseColor("#F3F4F6"));
+                t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                t1.setSingleLine(true);
+                t1.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(t1);
+
+                TextView t2 = new TextView(this);
+                t2.setText(mUrl);
+                t2.setTextColor(Color.parseColor("#9CA3AF"));
+                t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                t2.setSingleLine(true);
+                t2.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(t2);
+
+                row.setOnClickListener(v -> {
+                    if (webView != null) {
+                        currentUrl = mUrl;
+                        updateSecurityUi(currentUrl);
+                        webView.loadUrl(mUrl);
+                    }
+                    dialog.dismiss();
+                });
+                memList.addView(row);
+            }
+        }
+
+        clearBtn.setOnClickListener(v -> {
+            clearMemory();
+            memList.removeAllViews();
+            TextView empty = new TextView(this);
+            empty.setText("Memory cleared.");
+            empty.setTextColor(Color.parseColor("#6B7280"));
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            empty.setPadding(dp(8), dp(14), dp(8), dp(14));
+            memList.addView(empty);
+        });
+
+        scroll.addView(memList);
+        container.addView(scroll);
+
+        dialog.setContentView(container);
+        dialog.show();
+    }
+
+    private TextView makeQuickActionChip(String icon, String contentDesc) {
+        TextView tv = new TextView(this);
+        tv.setText(icon);
+        tv.setContentDescription(contentDesc);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        tv.setGravity(Gravity.CENTER);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
+        return tv;
+    }
+
     private void sendActionAndFinish(String action) {
+        saveToMemory(currentUrl, currentTitle);
         String snap = captureSnapshotBase64();
         ShinziNotificationPlugin.sendBrowserEvent(action, tabId, currentUrl, currentTitle, snap);
         finish();
@@ -301,12 +629,7 @@ public class ShinziBrowserActivity extends Activity {
         urlTextView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         urlPill.addView(urlTextView);
 
-        urlPill.setOnClickListener(v -> {
-            String msg = hasSslWarning || !currentUrl.toLowerCase().startsWith("https://")
-                    ? "Connection is not secure: " + currentUrl
-                    : "Encrypted HTTPS connection: " + currentUrl;
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-        });
+        urlPill.setOnClickListener(v -> showUrlEditorDialog());
         topBar.addView(urlPill);
 
         ImageButton shareBtn = makeIconBtn(R.drawable.ic_br_share, 40);
@@ -412,6 +735,7 @@ public class ShinziBrowserActivity extends Activity {
                 applyDesktopViewportIfNeeded(view);
                 String t = view.getTitle();
                 if (t != null && !t.isEmpty()) currentTitle = t;
+                saveToMemory(currentUrl, currentTitle);
             }
         });
 

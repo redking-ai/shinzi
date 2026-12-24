@@ -56,24 +56,36 @@ function NoteAvatar({
   isSelf?: boolean;
   hasNote?: boolean;
 }) {
-  const { imageUri } = useResolvedAvatarUri(uid, photoURL, profileAssetId, false);
+  const { imageUri, loading } = useResolvedAvatarUri(uid, photoURL, profileAssetId, false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
   const fallbackLetter = initials(name || 'User');
+
+  useEffect(() => {
+    setImgLoaded(false);
+    setImgFailed(false);
+  }, [imageUri]);
+
+  const showSkeleton = (loading && !imageUri) || (Boolean(imageUri) && !imgLoaded && !imgFailed);
+  const showFallback = !showSkeleton && (!imageUri || imgFailed);
 
   return (
     <div className={`sh-note-avatar-box ${isPlaying ? 'is-playing' : ''}`}>
-      {imageUri ? (
+      {showSkeleton && <div className="sh-note-avatar-skeleton" aria-hidden="true" />}
+      {imageUri && !imgFailed ? (
         <img
           src={imageUri}
           alt={name}
-          className="sh-note-avatar-img"
-          onError={(e) => {
-            (e.target as HTMLElement).style.display = 'none';
-          }}
+          className={`sh-note-avatar-img ${imgLoaded ? 'is-loaded' : 'is-loading'}`}
+          onLoad={() => setImgLoaded(true)}
+          onError={() => setImgFailed(true)}
         />
       ) : null}
-      <div className="sh-note-fallback-circle" aria-hidden="true">
-        {fallbackLetter}
-      </div>
+      {showFallback && (
+        <div className="sh-note-fallback-circle" aria-hidden="true">
+          {fallbackLetter}
+        </div>
+      )}
       {isSelf && !hasNote && (
         <div className="sh-note-self-plus-badge">
           <Plus size={11} strokeWidth={3} />
