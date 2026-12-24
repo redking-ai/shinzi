@@ -1,5 +1,10 @@
 // Vercel Serverless API: Official Instagram Messaging Webhook -> Shinzi AI Auto-Reply
 // Routed via /api/health?action=ig_webhook (stays within Vercel Hobby 12-function limit).
+import { adminDb } from "./firebaseAdmin.js";
+
+const BOT_COLLECTION = "ig_bot_state";
+const OWNER_PAUSE_MS = 15 * 60 * 1000;
+const VIP_GREET_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
@@ -11,33 +16,109 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
-// In-memory state (resets on Vercel cold start)
+// In-memory cache (backed by Firestore ig_bot_state so state survives Vercel cold starts & splits)
 const senderUsernameCache = new Map<string, string>();
 const lastVipGreetAt = new Map<string, number>();
-let lastOwnerEchoAt = 0;
+const lastOwnerEchoByThread = new Map<string, number>();
 const recentBotTexts = new Map<string, number>(); // text -> timestamp, so bot's own echoes don't pause it
 const savedOwnerNotes: Array<{ at: string; from: string; text: string }> = [];
 
-function recordBotText(text: string): void {
-  const now = Date.now();
-  recentBotTexts.set(text.trim(), now);
-  if (recentBotTexts.size > 40) {
-    for (const [k, ts] of recentBotTexts) {
-      if (now - ts > 60_000) recentBotTexts.delete(k);
-    }
-  }
+interface ThreadState {
+  lastOwnerEchoAt: number;
+  lastVipGreetAt: number;
+  recentBotTexts: Array<{ text: string; at: number }>;
 }
 
-function isBotEcho(text: string): boolean {
+function safeDocId(id: string): string {
+  return `thread_${id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120)}`;
+}
+
+async function getThreadState(threadId: string): Promise<ThreadState> {
+  const localEcho = lastOwnerEchoByThread.get(threadId) || 0;
+  const localGreet = lastVipGreetAt.get(threadId) || 0;
+  try {
+    const snap = await adminDb.collection(BOT_COLLECTION).doc(safeDocId(threadId)).get();
+    if (snap.exists) {
+      const d = snap.data() || {};
+      const lastOwnerEchoAt = Math.max(localEcho, Number(d.lastOwnerEchoAt) || 0);
+      const greet = Math.max(localGreet, Number(d.lastVipGreetAt) || 0);
+      lastOwnerEchoByThread.set(threadId, lastOwnerEchoAt);
+      lastVipGreetAt.set(threadId, greet);
+      const botTexts = Array.isArray(d.recentBotTexts) ? d.recentBotTexts : [];
+      return { lastOwnerEchoAt, lastVipGreetAt: greet, recentBotTexts: botTexts };
+    }
+  } catch {}
+  return { lastOwnerEchoAt: localEcho, lastVipGreetAt: localGreet, recentBotTexts: [] };
+}
+
+async function saveThreadPatch(threadId: string, patch: Record<string, any>): Promise<void> {
+  if (typeof patch.lastOwnerEchoAt === "number") {
+    lastOwnerEchoByThread.set(threadId, patch.lastOwnerEchoAt);
+  }
+  if (typeof patch.lastVipGreetAt === "number") {
+    lastVipGreetAt.set(threadId, patch.lastVipGreetAt);
+  }
+  try {
+    await adminDb
+      .collection(BOT_COLLECTION)
+      .doc(safeDocId(threadId))
+      .set({ ...patch, updatedAt: new Date().toISOString() }, { merge: true });
+  } catch {}
+}
+
+async function recordBotText(threadId: string, text: string): Promise<void> {
+  const now = Date.now();
   const key = text.trim();
+  recentBotTexts.set(key, now);
+  if (recentBotTexts.size > 40) {
+    for (const [k, ts] of recentBotTexts) {
+      if (now - ts > 120_000) recentBotTexts.delete(k);
+    }
+  }
+  try {
+    const ref = adminDb.collection(BOT_COLLECTION).doc(safeDocId(threadId));
+    const snap = await ref.get();
+    const existing: Array<{ text: string; at: number }> = Array.isArray(snap.data()?.recentBotTexts)
+      ? snap.data()!.recentBotTexts
+      : [];
+    const pruned = existing.filter((x) => x && now - Number(x.at || 0) < 120_000).slice(-12);
+    pruned.push({ text: key, at: now });
+    await ref.set({ recentBotTexts: pruned, updatedAt: new Date().toISOString() }, { merge: true });
+  } catch {}
+}
+
+function isBotEchoLocalOrRemote(text: string, remoteList: Array<{ text: string; at: number }>): boolean {
+  const key = text.trim();
+  const now = Date.now();
   const ts = recentBotTexts.get(key);
-  if (!ts) return false;
-  if (Date.now() - ts < 60_000) {
+  if (ts && now - ts < 120_000) {
     recentBotTexts.delete(key);
     return true;
   }
-  recentBotTexts.delete(key);
-  return false;
+  return remoteList.some((x) => x && String(x.text || "").trim() === key && now - Number(x.at || 0) < 120_000);
+}
+
+async function persistGlobalDiag(patch: Record<string, any>): Promise<void> {
+  try {
+    await adminDb
+      .collection(BOT_COLLECTION)
+      .doc("global")
+      .set({ ...patch, updatedAt: new Date().toISOString() }, { merge: true });
+  } catch {}
+}
+
+async function appendOwnerNote(note: { at: string; from: string; text: string }): Promise<void> {
+  savedOwnerNotes.unshift(note);
+  if (savedOwnerNotes.length > 50) savedOwnerNotes.pop();
+  try {
+    const ref = adminDb.collection(BOT_COLLECTION).doc("notes");
+    const snap = await ref.get();
+    const existing: Array<{ at: string; from: string; text: string }> = Array.isArray(snap.data()?.items)
+      ? snap.data()!.items
+      : [];
+    const updated = [note, ...existing].slice(0, 50);
+    await ref.set({ items: updated, updatedAt: new Date().toISOString() }, { merge: true });
+  } catch {}
 }
 
 // Non-secret in-memory diagnostic status (reset on cold start)
@@ -315,32 +396,41 @@ async function sendInstagramReaction(
 async function processIncomingMessage(
   igAccountId: string,
   senderId: string,
+  recipientId: string,
   messageObj: any
 ): Promise<{ handled: boolean; skipped?: string; sendResult?: any; reactResult?: any }> {
   if (messageObj?.is_echo) {
     const echoText = String(messageObj?.text || '').trim();
-    if (isBotEcho(echoText)) {
+    // On echo events, Meta sets sender=our IG account and recipient=the person we replied to
+    const threadId = recipientId || senderId || 'global';
+    const state = await getThreadState(threadId);
+    if (isBotEchoLocalOrRemote(echoText, state.recentBotTexts)) {
       return { handled: false, skipped: 'bot_echo' };
     }
-    // Optional quick manual toggle typed by owner from Instagram app
+    // Quick manual toggle typed by owner from Instagram app
     if (/^\/?(?:bot\s*on|resume)$/i.test(echoText)) {
-      lastOwnerEchoAt = 0;
+      await saveThreadPatch(threadId, { lastOwnerEchoAt: 0 });
       return { handled: false, skipped: 'owner_resumed_bot' };
     }
-    // Real manual message typed by Aditya -> pause bot for 15 minutes so it never double-replies
-    lastOwnerEchoAt = Date.now();
+    // Real manual message typed by Aditya -> pause bot for 15 minutes in this chat
+    await saveThreadPatch(threadId, { lastOwnerEchoAt: Date.now() });
     return { handled: false, skipped: 'owner_echo_paused' };
   }
   if (!senderId) return { handled: false, skipped: 'no_sender' };
 
   const messageId = String(messageObj?.mid || '').trim();
   const text = String(messageObj?.text || '').trim();
-  const { isVip, username } = await isVipSender(senderId);
+  const [{ isVip, username }, threadState] = await Promise.all([
+    isVipSender(senderId),
+    getThreadState(senderId),
+  ]);
 
-  // Check if Aditya was manually chatting within the last 15 minutes
+  await persistGlobalDiag({ lastSenderDiag });
+
+  // Apply 15-minute auto-pause to ALL chats whenever Aditya manually replied recently
   const now = Date.now();
-  const isOwnerAway = lastOwnerEchoAt === 0 || now - lastOwnerEchoAt > 15 * 60 * 1000;
-  if (isVip && !isOwnerAway) {
+  const isOwnerAway = threadState.lastOwnerEchoAt === 0 || now - threadState.lastOwnerEchoAt > OWNER_PAUSE_MS;
+  if (!isOwnerAway) {
     return { handled: false, skipped: 'owner_active' };
   }
 
@@ -359,23 +449,21 @@ async function processIncomingMessage(
   if (isVip) {
     const note = extractOwnerNote(text);
     if (note) {
-      savedOwnerNotes.unshift({ at: new Date().toISOString(), from: username || senderId, text: note });
-      if (savedOwnerNotes.length > 50) savedOwnerNotes.pop();
+      await appendOwnerNote({ at: new Date().toISOString(), from: username || senderId, text: note });
       const confirmMsg = "ok babe, I saved it!";
-      recordBotText(confirmMsg);
+      await recordBotText(senderId, confirmMsg);
       const sendResult = await sendInstagramReply(senderId, igAccountId, confirmMsg);
       return { handled: true, sendResult };
     }
   }
 
   // 3. Determine if we should show the "Aditya is away" first-message intro
-  const lastGreet = lastVipGreetAt.get(senderId) || 0;
-  const includeAwayIntro = isVip && isOwnerAway && now - lastGreet > 2 * 60 * 60 * 1000;
+  const includeAwayIntro = isVip && isOwnerAway && now - threadState.lastVipGreetAt > VIP_GREET_COOLDOWN_MS;
   if (includeAwayIntro) {
-    lastVipGreetAt.set(senderId, now);
+    await saveThreadPatch(senderId, { lastVipGreetAt: now });
     if (isSimpleGreeting(text)) {
       const introMsg = "Currently Aditya is away, I'm replying you babe.";
-      recordBotText(introMsg);
+      await recordBotText(senderId, introMsg);
       const sendResult = await sendInstagramReply(senderId, igAccountId, introMsg);
       return { handled: true, sendResult };
     }
@@ -383,7 +471,7 @@ async function processIncomingMessage(
 
   // 4. Generate AI reply (VIP persona or standard Shinzi AI)
   const reply = await generateShinziReply(text, { isVip, includeAwayIntro });
-  recordBotText(reply);
+  await recordBotText(senderId, reply);
   const sendResult = await sendInstagramReply(senderId, igAccountId, reply);
   return { handled: true, sendResult };
 }
@@ -448,13 +536,23 @@ export default {
 
     // 0. Safe non-secret status check (GET ?action=ig_webhook&status=1)
     if (request.method === 'GET' && url.searchParams.get('status') === '1') {
+      let persistedDebug = lastDebug;
+      let notesCount = savedOwnerNotes.length;
+      try {
+        const [gSnap, nSnap] = await Promise.all([
+          adminDb.collection(BOT_COLLECTION).doc('global').get(),
+          adminDb.collection(BOT_COLLECTION).doc('notes').get(),
+        ]);
+        if (gSnap.exists && gSnap.data()?.lastDebug) persistedDebug = gSnap.data()!.lastDebug;
+        if (nSnap.exists && Array.isArray(nSnap.data()?.items)) notesCount = nSnap.data()!.items.length;
+      } catch {}
       return Response.json({
         ok: true,
         hasToken: Boolean((process.env.IG_ACCESS_TOKEN || '').trim()),
         hasVerifyToken: Boolean((process.env.IG_VERIFY_TOKEN || '').trim()),
         hasVipConfig: Boolean(parseCsvEnv('IG_VIP_ID').length || parseCsvEnv('IG_VIP_USERNAME').length),
-        notesCount: savedOwnerNotes.length,
-        lastDebug,
+        notesCount,
+        lastDebug: persistedDebug,
       });
     }
 
@@ -465,28 +563,40 @@ export default {
       if (!expected || provided !== expected) {
         return new Response('Forbidden', { status: 403 });
       }
-      return Response.json({ ok: true, notes: savedOwnerNotes, lastSenderDiag });
+      let notes = savedOwnerNotes;
+      let diag = lastSenderDiag;
+      try {
+        const [gSnap, nSnap] = await Promise.all([
+          adminDb.collection(BOT_COLLECTION).doc('global').get(),
+          adminDb.collection(BOT_COLLECTION).doc('notes').get(),
+        ]);
+        if (gSnap.exists && gSnap.data()?.lastSenderDiag) diag = gSnap.data()!.lastSenderDiag;
+        if (nSnap.exists && Array.isArray(nSnap.data()?.items)) notes = nSnap.data()!.items;
+      } catch {}
+      return Response.json({ ok: true, notes, lastSenderDiag: diag });
     }
 
-    // 0b. One-click subscribe IG Business account to messages webhook (GET ?action=ig_webhook&subscribe=1&igId=...)
+    // 0b. One-click subscribe IG Business account to messages + message_echoes webhook
     if (request.method === 'GET' && url.searchParams.get('subscribe') === '1') {
       const token = (process.env.IG_ACCESS_TOKEN || '').trim();
       const igId = (url.searchParams.get('igId') || '17841465690050284').trim();
       if (!token) return Response.json({ ok: false, error: 'missing_token' }, { status: 400 });
 
       const attempts: any[] = [];
-      for (const base of ['https://graph.instagram.com/v21.0', 'https://graph.facebook.com/v21.0']) {
-        for (const target of [igId, 'me']) {
-          try {
-            const subUrl = `${base}/${target}/subscribed_apps?subscribed_fields=messages&access_token=${encodeURIComponent(token)}`;
-            const r = await fetchWithTimeout(subUrl, { method: 'POST' }, 5000);
-            const txt = (await r.text()).slice(0, 240);
-            attempts.push({ base, target, status: r.status, body: txt });
-            if (r.ok) {
-              return Response.json({ ok: true, subscribed: { base, target, status: r.status, body: txt }, attempts });
+      for (const fields of ['messages,message_echoes', 'messages']) {
+        for (const base of ['https://graph.facebook.com/v21.0', 'https://graph.instagram.com/v21.0']) {
+          for (const target of [igId, 'me']) {
+            try {
+              const subUrl = `${base}/${target}/subscribed_apps?subscribed_fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(token)}`;
+              const r = await fetchWithTimeout(subUrl, { method: 'POST' }, 5000);
+              const txt = (await r.text()).slice(0, 240);
+              attempts.push({ base, target, fields, status: r.status, body: txt });
+              if (r.ok) {
+                return Response.json({ ok: true, subscribed: { base, target, fields, status: r.status, body: txt }, attempts });
+              }
+            } catch (e) {
+              attempts.push({ base, target, fields, error: e instanceof Error ? e.message : 'err' });
             }
-          } catch (e) {
-            attempts.push({ base, target, error: e instanceof Error ? e.message : 'err' });
           }
         }
       }
@@ -530,7 +640,8 @@ export default {
           const messaging = Array.isArray(entry?.messaging) ? entry.messaging : [];
           for (const event of messaging) {
             const senderId = String(event?.sender?.id || '');
-            const result = await processIncomingMessage(igAccountId, senderId, event?.message);
+            const recipientId = String(event?.recipient?.id || '');
+            const result = await processIncomingMessage(igAccountId, senderId, recipientId, event?.message);
             if (result.handled) handled++;
             if (result.skipped) lastDebug.skipped = result.skipped;
             if (result.sendResult) lastDebug.sendResult = result.sendResult;
@@ -540,10 +651,11 @@ export default {
           // Also support newer Instagram webhook format (entry[].changes[].value)
           const changes = Array.isArray(entry?.changes) ? entry.changes : [];
           for (const ch of changes) {
-            if (ch?.field !== 'messages') continue;
+            if (ch?.field !== 'messages' && ch?.field !== 'message_echoes') continue;
             const val = ch?.value || {};
             const senderId = String(val?.sender?.id || '');
-            const result = await processIncomingMessage(igAccountId, senderId, val?.message);
+            const recipientId = String(val?.recipient?.id || '');
+            const result = await processIncomingMessage(igAccountId, senderId, recipientId, val?.message);
             if (result.handled) handled++;
             if (result.skipped) lastDebug.skipped = result.skipped;
             if (result.sendResult) lastDebug.sendResult = result.sendResult;
@@ -551,8 +663,10 @@ export default {
           }
         }
         lastDebug.handled = handled;
+        await persistGlobalDiag({ lastDebug });
       } catch (err) {
         lastDebug = { at: new Date().toISOString(), parseErr: err instanceof Error ? err.message : 'err' };
+        await persistGlobalDiag({ lastDebug });
       }
 
       // Always return 200 OK to Meta
