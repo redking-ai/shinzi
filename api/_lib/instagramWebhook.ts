@@ -45,6 +45,9 @@ let lastDebug: Record<string, any> = {
   note: 'No webhook POST received yet on this instance',
 };
 
+// Protected diagnostic info (only visible via ?notes=1&token=...)
+let lastSenderDiag: Record<string, any> = {};
+
 function parseCsvEnv(name: string): string[] {
   return (process.env[name] || '')
     .split(',')
@@ -55,27 +58,37 @@ function parseCsvEnv(name: string): string[] {
 async function getSenderUsername(senderId: string): Promise<string> {
   if (!senderId) return '';
   const cached = senderUsernameCache.get(senderId);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined && cached !== '') return cached;
 
   const token = (process.env.IG_ACCESS_TOKEN || '').trim();
   if (!token) return '';
 
+  const errors: string[] = [];
   for (const base of ['https://graph.facebook.com/v21.0', 'https://graph.instagram.com/v21.0']) {
     try {
       const res = await fetchWithTimeout(
-        `${base}/${encodeURIComponent(senderId)}?fields=username&access_token=${encodeURIComponent(token)}`,
+        `${base}/${encodeURIComponent(senderId)}?fields=username,name&access_token=${encodeURIComponent(token)}`,
         { method: 'GET', headers: { Authorization: `Bearer ${token}` } },
         3500
       );
       if (res.ok) {
         const data: any = await res.json();
         const uname = String(data?.username || '').trim().replace(/^@/, '').toLowerCase();
-        senderUsernameCache.set(senderId, uname);
-        return uname;
+        if (uname) {
+          senderUsernameCache.set(senderId, uname);
+          lastSenderDiag = { ...lastSenderDiag, lookupOk: true, base, username: uname, name: data?.name || '' };
+          return uname;
+        }
+        errors.push(`${base}:empty_username(${JSON.stringify(data).slice(0, 80)})`);
+      } else {
+        const body = (await res.text().catch(() => '')).slice(0, 120);
+        errors.push(`${base}:${res.status}:${body}`);
       }
-    } catch {}
+    } catch (e) {
+      errors.push(`${base}:err:${e instanceof Error ? e.message : 'fetch'}`);
+    }
   }
-  senderUsernameCache.set(senderId, '');
+  lastSenderDiag = { ...lastSenderDiag, lookupOk: false, lookupErrors: errors };
   return '';
 }
 
@@ -83,12 +96,18 @@ async function isVipSender(senderId: string): Promise<{ isVip: boolean; username
   const vipIds = parseCsvEnv('IG_VIP_ID');
   const vipUsernames = parseCsvEnv('IG_VIP_USERNAME');
   if (vipIds.includes(senderId.toLowerCase())) {
+    lastSenderDiag = { at: new Date().toISOString(), senderId, matchedBy: 'IG_VIP_ID', isVip: true };
     return { isVip: true, username: senderUsernameCache.get(senderId) || senderId };
   }
-  if (vipUsernames.length === 0) return { isVip: false, username: '' };
+  if (vipUsernames.length === 0) {
+    lastSenderDiag = { at: new Date().toISOString(), senderId, matchedBy: 'none_no_vip_env', isVip: false };
+    return { isVip: false, username: '' };
+  }
 
   const username = await getSenderUsername(senderId);
-  return { isVip: Boolean(username && vipUsernames.includes(username)), username };
+  const isVip = Boolean(username && vipUsernames.includes(username));
+  lastSenderDiag = { ...lastSenderDiag, at: new Date().toISOString(), senderId, matchedBy: isVip ? 'IG_VIP_USERNAME' : 'miss', username, isVip };
+  return { isVip, username };
 }
 
 function isReelMessage(messageObj: any): boolean {
@@ -439,14 +458,14 @@ export default {
       });
     }
 
-    // 0a. Protected saved notes viewer (GET ?action=ig_webhook&notes=1&token=<IG_VERIFY_TOKEN>)
+    // 0a. Protected saved notes & sender diagnostics viewer (GET ?action=ig_webhook&notes=1&token=<IG_VERIFY_TOKEN>)
     if (request.method === 'GET' && url.searchParams.get('notes') === '1') {
       const provided = (url.searchParams.get('token') || '').trim();
       const expected = (process.env.IG_VERIFY_TOKEN || '').trim();
       if (!expected || provided !== expected) {
         return new Response('Forbidden', { status: 403 });
       }
-      return Response.json({ ok: true, notes: savedOwnerNotes });
+      return Response.json({ ok: true, notes: savedOwnerNotes, lastSenderDiag });
     }
 
     // 0b. One-click subscribe IG Business account to messages webhook (GET ?action=ig_webhook&subscribe=1&igId=...)
