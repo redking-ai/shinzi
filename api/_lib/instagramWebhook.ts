@@ -181,6 +181,31 @@ export default {
       });
     }
 
+    // 0b. One-click subscribe IG Business account to messages webhook (GET ?action=ig_webhook&subscribe=1&igId=...)
+    if (request.method === 'GET' && url.searchParams.get('subscribe') === '1') {
+      const token = (process.env.IG_ACCESS_TOKEN || '').trim();
+      const igId = (url.searchParams.get('igId') || '17841465690050284').trim();
+      if (!token) return Response.json({ ok: false, error: 'missing_token' }, { status: 400 });
+
+      const attempts: any[] = [];
+      for (const base of ['https://graph.instagram.com/v21.0', 'https://graph.facebook.com/v21.0']) {
+        for (const target of [igId, 'me']) {
+          try {
+            const subUrl = `${base}/${target}/subscribed_apps?subscribed_fields=messages&access_token=${encodeURIComponent(token)}`;
+            const r = await fetchWithTimeout(subUrl, { method: 'POST' }, 5000);
+            const txt = (await r.text()).slice(0, 240);
+            attempts.push({ base, target, status: r.status, body: txt });
+            if (r.ok) {
+              return Response.json({ ok: true, subscribed: { base, target, status: r.status, body: txt }, attempts });
+            }
+          } catch (e) {
+            attempts.push({ base, target, error: e instanceof Error ? e.message : 'err' });
+          }
+        }
+      }
+      return Response.json({ ok: false, attempts }, { status: 400 });
+    }
+
     // 1. Meta Webhook Verification (GET)
     if (request.method === 'GET') {
       const mode = url.searchParams.get('hub.mode');
