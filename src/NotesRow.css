@@ -208,7 +208,7 @@
   background: linear-gradient(90deg, #24262b 25%, #343740 50%, #24262b 75%);
   background-size: 200% 100%;
   animation: shNoteSkeletonShimmer 1.3s ease-in-out infinite;
-  z-index: 2;
+  z-index: 1;
 }
 
 @keyframes shNoteSkeletonShimmer {
@@ -230,7 +230,6 @@
 
 .sh-note-avatar-img.is-loading {
   opacity: 0;
-  position: absolute;
 }
 
 .sh-note-avatar-img.is-loaded {

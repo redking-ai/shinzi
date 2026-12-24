@@ -38,6 +38,8 @@ import {
 } from 'lucide-react';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { auth, db } from '../firebaseConfig';
 import { pickNextWallpaper } from '../HubHome';
 import { useDriveStore } from '../driveStore';
 import { downloadToDevice } from '../downloadHelper';
@@ -306,6 +308,72 @@ export default function ShinziSearch() {
     try { localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks.slice(0, 150))); } catch {}
   }, [bookmarks]);
 
+  // Cloud backup/restore via Firestore (users/{uid}/sync/browser) — never syncs private Hide tabs
+  const cloudHydratedRef = useRef(false);
+  const cloudSaveTimerRef = useRef<any>(null);
+
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || cloudHydratedRef.current) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'users', uid, 'sync', 'browser'));
+        if (cancelled) return;
+        if (snap.exists()) {
+          const data: any = snap.data() || {};
+          if (Array.isArray(data.tabs) && data.tabs.length > 0 && normalTabs.length <= 1 && !normalTabs[0]?.url && !normalTabs[0]?.query) {
+            setNormalTabs(data.tabs);
+            setActiveNormalTabId(data.tabs[0].id);
+          }
+          if (Array.isArray(data.groups) && data.groups.length > 0 && groups.length === 0) {
+            setGroups(data.groups);
+          }
+          if (Array.isArray(data.history) && data.history.length > 0 && history.length === 0) {
+            setHistory(data.history.slice(0, 120));
+          }
+          if (Array.isArray(data.bookmarks) && data.bookmarks.length > 0 && bookmarks.length === 0) {
+            setBookmarks(data.bookmarks.slice(0, 150));
+          }
+          if (Array.isArray(data.aiThreads) && data.aiThreads.length > 0 && aiThreads.length === 0) {
+            setAiThreads(data.aiThreads.slice(0, 40));
+          }
+        }
+      } catch {} finally {
+        cloudHydratedRef.current = true;
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !cloudHydratedRef.current) return;
+    if (cloudSaveTimerRef.current) clearTimeout(cloudSaveTimerRef.current);
+    cloudSaveTimerRef.current = setTimeout(() => {
+      const compactTabs = normalTabs.slice(0, 40).map(({ preview: _p, ...rest }) => rest);
+      const compactThreads = aiThreads.slice(0, 30).map((th) => ({
+        ...th,
+        messages: (th.messages || []).slice(-30).map(({ attachments: _a, ...m }) => m),
+      }));
+      setDoc(
+        doc(db, 'users', uid, 'sync', 'browser'),
+        {
+          tabs: compactTabs,
+          groups: groups.slice(0, 30),
+          history: history.slice(0, 120),
+          bookmarks: bookmarks.slice(0, 150),
+          aiThreads: compactThreads,
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      ).catch(() => {});
+    }, 2000);
+    return () => {
+      if (cloudSaveTimerRef.current) clearTimeout(cloudSaveTimerRef.current);
+    };
+  }, [normalTabs, groups, history, bookmarks, aiThreads]);
+
   const activeTabs = isHideMode ? hideTabs : normalTabs;
   const activeTabId = isHideMode ? activeHideTabId : activeNormalTabId;
   const activeTab =
@@ -567,6 +635,8 @@ export default function ShinziSearch() {
           setTabSection('normal');
           setExpandedGroupId(null);
           setView('tabs');
+        } else if (action === 'search' && evUrl) {
+          executeQueryOrUrl(evUrl, 'all');
         } else if (action === 'bookmark' && evUrl) {
           setBookmarks((prev) =>
             prev.some((b) => b.url === evUrl)

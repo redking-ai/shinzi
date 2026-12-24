@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Plus, Music } from 'lucide-react';
 import { doc, updateDoc, setDoc, deleteDoc, deleteField, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebaseConfig';
@@ -57,13 +57,22 @@ function NoteAvatar({
   hasNote?: boolean;
 }) {
   const { imageUri, loading } = useResolvedAvatarUri(uid, photoURL, profileAssetId, false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const fallbackLetter = initials(name || 'User');
 
   useEffect(() => {
-    setImgLoaded(false);
     setImgFailed(false);
+    if (!imageUri) {
+      setImgLoaded(false);
+      return;
+    }
+    if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
+      setImgLoaded(true);
+    } else {
+      setImgLoaded(false);
+    }
   }, [imageUri]);
 
   const showSkeleton = (loading && !imageUri) || (Boolean(imageUri) && !imgLoaded && !imgFailed);
@@ -74,6 +83,7 @@ function NoteAvatar({
       {showSkeleton && <div className="sh-note-avatar-skeleton" aria-hidden="true" />}
       {imageUri && !imgFailed ? (
         <img
+          ref={imgRef}
           src={imageUri}
           alt={name}
           className={`sh-note-avatar-img ${imgLoaded ? 'is-loaded' : 'is-loading'}`}

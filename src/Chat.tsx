@@ -2399,6 +2399,8 @@ export default function Chat({ onNavigate }: ChatProps) {
 
     const otherId = otherMemberId(conversation);
     const live = (activeDmTargetUid === otherId ? liveTargetProfile : null) || userLiveProfiles[otherId];
+    const persona = uid ? live?.userProfiles?.[uid] : null;
+    if (persona?.nickname) return persona.nickname;
     if (live?.displayName) return live.displayName;
     if (live?.username) return live.username;
 

@@ -161,6 +161,13 @@ public class ShinziBrowserActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    private boolean isLikelyUrl(String input) {
+        String q = input == null ? "" : input.trim();
+        if (q.isEmpty()) return false;
+        if (q.startsWith("http://") || q.startsWith("https://")) return true;
+        return !q.contains(" ") && q.contains(".");
+    }
+
     private String normalizeUrlOrSearch(String input) {
         String q = input == null ? "" : input.trim();
         if (q.isEmpty()) return "";
@@ -228,12 +235,22 @@ public class ShinziBrowserActivity extends Activity {
         input.setLayoutParams(inLp);
 
         Runnable submit = () -> {
-            String target = normalizeUrlOrSearch(input.getText().toString());
-            if (!target.isEmpty() && webView != null) {
-                currentUrl = target;
-                updateSecurityUi(currentUrl);
-                webView.loadUrl(target);
+            String raw = input.getText().toString().trim();
+            if (raw.isEmpty()) return;
+            if (isLikelyUrl(raw)) {
+                String target = normalizeUrlOrSearch(raw);
+                if (!target.isEmpty() && webView != null) {
+                    currentUrl = target;
+                    updateSecurityUi(currentUrl);
+                    webView.loadUrl(target);
+                    dialog.dismiss();
+                }
+            } else {
+                // Open search queries inside Shinzi Search instead of Google!
                 dialog.dismiss();
+                ShinziNotificationPlugin.sendBrowserEvent("search", tabId, raw, raw, "");
+                finish();
+                overridePendingTransition(android.R.anim.fade_in, android.R.anim.slide_out_right);
             }
         };
 
@@ -435,7 +452,20 @@ public class ShinziBrowserActivity extends Activity {
         return tv;
     }
 
+    private String getLiveUrl() {
+        if (webView != null) {
+            try {
+                String u = webView.getUrl();
+                if (u != null && !u.trim().isEmpty()) {
+                    currentUrl = u.trim();
+                }
+            } catch (Exception ignored) {}
+        }
+        return currentUrl;
+    }
+
     private void sendActionAndFinish(String action) {
+        getLiveUrl();
         saveToMemory(currentUrl, currentTitle);
         String snap = captureSnapshotBase64();
         ShinziNotificationPlugin.sendBrowserEvent(action, tabId, currentUrl, currentTitle, snap);
@@ -444,6 +474,8 @@ public class ShinziBrowserActivity extends Activity {
     }
 
     private void sendSnapshotOnly() {
+        getLiveUrl();
+        saveToMemory(currentUrl, currentTitle);
         String snap = captureSnapshotBase64();
         ShinziNotificationPlugin.sendBrowserEvent("update", tabId, currentUrl, currentTitle, snap);
     }
@@ -723,6 +755,18 @@ public class ShinziBrowserActivity extends Activity {
                 // Safe default: cancel untrusted SSL connections
                 handler.cancel();
                 Toast.makeText(ShinziBrowserActivity.this, "Warning: unsafe SSL certificate blocked", Toast.LENGTH_LONG).show();
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
+                if (url != null && !url.trim().isEmpty() && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    currentUrl = url.trim();
+                    updateSecurityUi(currentUrl);
+                    String t = view != null ? view.getTitle() : "";
+                    if (t != null && !t.isEmpty()) currentTitle = t;
+                    saveToMemory(currentUrl, currentTitle);
+                }
             }
 
             @Override
