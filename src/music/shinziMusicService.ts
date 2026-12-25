@@ -1,4 +1,7 @@
-// Shinzi Music Service - Full player engine with Queue, Shuffle, Playlists, History, and Native Android Background Service
+// Shinzi Music Service - Full player engine with Queue, Shuffle, Playlists, History, Cloud Sync, and Native Android Background Service
+import { onAuthStateChanged } from 'firebase/auth';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { auth, db } from '../firebaseConfig';
 
 export interface MusicTrack {
   id: string; // YouTube video ID
@@ -86,10 +89,14 @@ class ShinziMusicService {
   private userPaused = false;
   private isSeeking = false;
   private seekGuardTimer: any = null;
+  private cloudUid: string | null = null;
+  private cloudHydrated = false;
+  private cloudSaveTimer: any = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
       this.loadAllStorage();
+      this.initCloudSync();
       if (this.isNativeAndroid()) {
         this.setupNativeListeners();
       } else {
@@ -97,6 +104,100 @@ class ShinziMusicService {
         this.setupMediaSessionHandlers();
       }
     }
+  }
+
+  private initCloudSync() {
+    try {
+      onAuthStateChanged(auth, (user) => {
+        const nextUid = user?.uid || null;
+        if (nextUid === this.cloudUid) return;
+        this.cloudUid = nextUid;
+        this.cloudHydrated = false;
+        if (nextUid) {
+          void this.hydrateFromCloud(nextUid);
+        }
+      });
+    } catch {}
+  }
+
+  private mergeByKey<T>(primary: T[], secondary: T[], getKey: (item: T) => string): T[] {
+    const seen = new Set<string>();
+    const out: T[] = [];
+    for (const item of [...primary, ...secondary]) {
+      const k = getKey(item);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(item);
+    }
+    return out;
+  }
+
+  private async hydrateFromCloud(uid: string) {
+    try {
+      const snap = await getDoc(doc(db, 'users', uid, 'sync', 'music'));
+      if (this.cloudUid !== uid) return;
+      if (snap.exists()) {
+        const d: any = snap.data() || {};
+        if (Array.isArray(d.favorites)) {
+          this.favorites = this.mergeByKey(this.favorites, d.favorites, (t: MusicTrack) => t?.id || '').slice(0, 300);
+          try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(this.favorites)); } catch {}
+        }
+        if (Array.isArray(d.userPlaylists)) {
+          this.userPlaylists = this.mergeByKey(this.userPlaylists, d.userPlaylists, (p: UserMusicPlaylist) => p?.id || '').slice(0, 80);
+          try { localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(this.userPlaylists)); } catch {}
+        }
+        if (Array.isArray(d.savedExternalPlaylists)) {
+          this.savedExternalPlaylists = this.mergeByKey(this.savedExternalPlaylists, d.savedExternalPlaylists, (p: SavedExternalPlaylist) => p?.id || '').slice(0, 80);
+          try { localStorage.setItem(SAVED_PLAYLISTS_KEY, JSON.stringify(this.savedExternalPlaylists)); } catch {}
+        }
+        if (Array.isArray(d.followedArtists)) {
+          this.followedArtists = this.mergeByKey(this.followedArtists, d.followedArtists, (a: FollowedArtist) => (a?.name || '').trim().toLowerCase()).slice(0, 150);
+          try { localStorage.setItem(FOLLOWED_ARTISTS_KEY, JSON.stringify(this.followedArtists)); } catch {}
+        }
+        if (Array.isArray(d.playHistory)) {
+          this.playHistory = this.mergeByKey(this.playHistory, d.playHistory, (h: MusicHistoryItem) => h?.id || '').slice(0, 60);
+          try { localStorage.setItem(HISTORY_KEY, JSON.stringify(this.playHistory)); } catch {}
+        }
+        this.emit();
+      } else if (
+        this.favorites.length > 0 ||
+        this.userPlaylists.length > 0 ||
+        this.savedExternalPlaylists.length > 0 ||
+        this.followedArtists.length > 0 ||
+        this.playHistory.length > 0
+      ) {
+        // First time syncing existing local library up to Firestore
+        this.cloudHydrated = true;
+        this.scheduleCloudSave();
+        return;
+      }
+    } catch {} finally {
+      if (this.cloudUid === uid) this.cloudHydrated = true;
+    }
+  }
+
+  private scheduleCloudSave() {
+    if (!this.cloudUid || !this.cloudHydrated) return;
+    if (this.cloudSaveTimer) clearTimeout(this.cloudSaveTimer);
+    const uid = this.cloudUid;
+    this.cloudSaveTimer = setTimeout(() => {
+      const compactExternal = this.savedExternalPlaylists.slice(0, 80).map((pl) => ({
+        ...pl,
+        tracks: Array.isArray(pl.tracks) ? pl.tracks.slice(0, 80) : undefined,
+      }));
+      setDoc(
+        doc(db, 'users', uid, 'sync', 'music'),
+        {
+          favorites: this.favorites.slice(0, 300),
+          userPlaylists: this.userPlaylists.slice(0, 80),
+          savedExternalPlaylists: compactExternal,
+          followedArtists: this.followedArtists.slice(0, 150),
+          playHistory: this.playHistory.slice(0, 60),
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      ).catch(() => {});
+    }, 2000);
   }
 
   private getNativePlugin(): any {
@@ -151,6 +252,7 @@ class ShinziMusicService {
     try {
       localStorage.setItem(FAVORITES_KEY, JSON.stringify(this.favorites));
     } catch {}
+    this.scheduleCloudSave();
     this.emit();
     return !exists;
   }
@@ -217,6 +319,7 @@ class ShinziMusicService {
     try {
       localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(this.userPlaylists));
     } catch {}
+    this.scheduleCloudSave();
   }
 
   // --- Saved External Playlists ---
@@ -238,6 +341,7 @@ class ShinziMusicService {
     try {
       localStorage.setItem(SAVED_PLAYLISTS_KEY, JSON.stringify(this.savedExternalPlaylists));
     } catch {}
+    this.scheduleCloudSave();
     this.emit();
     return !exists;
   }
@@ -263,6 +367,7 @@ class ShinziMusicService {
     try {
       localStorage.setItem(FOLLOWED_ARTISTS_KEY, JSON.stringify(this.followedArtists));
     } catch {}
+    this.scheduleCloudSave();
     this.emit();
     return !exists;
   }
@@ -279,6 +384,7 @@ class ShinziMusicService {
     try {
       localStorage.setItem(HISTORY_KEY, JSON.stringify(this.playHistory));
     } catch {}
+    this.scheduleCloudSave();
   }
 
   // --- Queue Management (SoundCloud-style swipe-right) ---
