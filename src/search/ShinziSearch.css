@@ -1289,8 +1289,109 @@
 
 .shs-tab-card.drag-over {
   border-color: #93c5fd;
-  transform: scale(1.03);
-  box-shadow: 0 0 0 3px rgba(147, 197, 253, 0.35);
+  transform: scale(1.02);
+  box-shadow: 0 0 0 2px rgba(147, 197, 253, 0.35);
+}
+
+.shs-tab-card.group-ready {
+  border-color: #a78bfa !important;
+  transform: scale(1.05);
+  box-shadow: 0 0 0 4px rgba(167, 139, 250, 0.5), 0 12px 28px rgba(0, 0, 0, 0.5);
+}
+
+.shs-tab-search-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: #141517;
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.shs-tab-search-overlay-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #1e2026;
+  margin: 10px 12px 8px;
+  border-radius: 999px;
+}
+
+.shs-tab-search-overlay-top input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #f3f4f6;
+  font-size: 15.5px;
+}
+
+.shs-tab-search-section-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #9ca3af;
+  padding: 8px 18px 6px;
+}
+
+.shs-tab-search-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 12px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shs-tab-search-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #1f2127;
+  border: none;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+}
+
+.shs-tab-search-row:active {
+  background: #2b2e37;
+}
+
+.shs-tab-search-row img {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.shs-tab-search-row-text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shs-tab-search-row-title {
+  color: #f3f4f6;
+  font-size: 14.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shs-tab-search-row-url {
+  color: #60a5fa;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .shs-tab-card.dragging {

@@ -6819,6 +6819,10 @@ const handleSearchMessage = async (target: Rec) => {
       (targetUid
         ? userLiveProfiles[targetUid] || selectedConversation?.memberProfiles?.[targetUid]
         : undefined);
+    const headerPersona = !isGroup && uid ? targetProfile?.userProfiles?.[uid] : null;
+    const headerPhoto = headerPersona?.photoURL || targetProfile?.photoURL;
+    const headerAssetId = headerPersona?.profileAssetId || targetProfile?.profileAssetId;
+    const headerStyle = headerPersona?.displayNameStyle || targetProfile?.displayNameStyle;
     const name = getConversationName(selectedConversation);
     const username = getConversationUsername(selectedConversation);
     const dmRequestState = getDirectRequestState(selectedConversation);
@@ -6855,8 +6859,8 @@ const handleSearchMessage = async (target: Rec) => {
               <UserAvatar
                 uid={targetUid}
                 name={name}
-                photoURL={targetProfile?.photoURL}
-                profileAssetId={targetProfile?.profileAssetId}
+                photoURL={headerPhoto}
+                profileAssetId={headerAssetId}
                 size="sm"
                 status={isGroup ? undefined : getUserEffectiveStatus(liveTargetProfile || targetProfile || userLiveProfiles[targetUid], userLivePresence[targetUid])}
               />
@@ -6880,7 +6884,7 @@ const handleSearchMessage = async (target: Rec) => {
             >
               <strong>
                 <span className="shc-chat-title-name">
-                  {renderStyledDisplayName(cleanRawText(name), targetProfile?.displayNameStyle)}
+                  {renderStyledDisplayName(cleanRawText(name), headerStyle)}
                 </span>
                 <ChevronRight size={16} aria-hidden="true" />
               </strong>

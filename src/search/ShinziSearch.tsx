@@ -202,6 +202,8 @@ export default function ShinziSearch() {
   const [tabSection, setTabSection] = useState<TabSwitcherSection>('normal');
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
   const [tabSearch, setTabSearch] = useState('');
+  const [showTabSearchOverlay, setShowTabSearchOverlay] = useState(false);
+  const tabSearchOverlayInputRef = useRef<HTMLInputElement | null>(null);
 
   // Typing & Suggestions
   const [showTyping, setShowTyping] = useState(false);
@@ -275,11 +277,14 @@ export default function ShinziSearch() {
   // Web viewer iframe reload key
   const [iframeKey, setIframeKey] = useState(0);
 
-  // Smooth drag-and-drop tabs state
+  // Smooth drag-and-drop tabs state (quick drop = reorder, hold ~1.2s over another tab = group!)
   const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
+  const [groupReadyTabId, setGroupReadyTabId] = useState<string | null>(null);
   const [dragGhostPos, setDragGhostPos] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const dragStartRef = useRef<{ id: string; x: number; y: number; w: number; h: number; timer: any } | null>(null);
+  const groupHoverTimerRef = useRef<any>(null);
+  const lastHoverTargetRef = useRef<string | null>(null);
   const didDragTabRef = useRef(false);
 
   // Snackbar with Undo
@@ -654,6 +659,7 @@ export default function ShinziSearch() {
   // Android Hardware Back handler — step back cleanly inside Shinzi Search instead of closing the app!
   useEffect(() => {
     const onBack = (e: Event) => {
+      if (showTabSearchOverlay) { e.preventDefault(); setShowTabSearchOverlay(false); return; }
       if (showAiAttach) { e.preventDefault(); setShowAiAttach(false); return; }
       if (showAiDrawer) { e.preventDefault(); setShowAiDrawer(false); return; }
       if (groupModal) { e.preventDefault(); setGroupModal(null); return; }
@@ -1398,25 +1404,73 @@ export default function ShinziSearch() {
         setDragGhostPos({ x: e.clientX, y: e.clientY, w: start.w, h: start.h });
         const el = document.elementFromPoint(e.clientX, e.clientY);
         const card = el?.closest('[data-tab-id]') as HTMLElement | null;
-        const targetId = card?.getAttribute('data-tab-id') || null;
-        setDragOverTabId(targetId && targetId !== dragTabId ? targetId : null);
+        const rawTarget = card?.getAttribute('data-tab-id') || null;
+        const targetId = rawTarget && rawTarget !== dragTabId ? rawTarget : null;
+        setDragOverTabId(targetId);
+
+        if (targetId !== lastHoverTargetRef.current) {
+          lastHoverTargetRef.current = targetId;
+          setGroupReadyTabId(null);
+          if (groupHoverTimerRef.current) {
+            clearTimeout(groupHoverTimerRef.current);
+            groupHoverTimerRef.current = null;
+          }
+          if (targetId) {
+            // Wait 1.2s hovering over another tab before switching from Reorder -> Group mode!
+            groupHoverTimerRef.current = setTimeout(() => {
+              setGroupReadyTabId(targetId);
+            }, 1200);
+          }
+        }
       }
     };
     const onUp = () => {
       const start = dragStartRef.current;
       if (start?.timer) clearTimeout(start.timer);
+      if (groupHoverTimerRef.current) {
+        clearTimeout(groupHoverTimerRef.current);
+        groupHoverTimerRef.current = null;
+      }
       if (dragTabId && dragOverTabId) {
         if (dragOverTabId.startsWith('group:')) {
-          const gId = dragOverTabId.replace('group:', '');
-          setNormalTabs((prev) => prev.map((t) => (t.id === dragTabId ? { ...t, groupId: gId } : t)));
-          showSnack('Added tab to group');
-        } else {
+          if (groupReadyTabId === dragOverTabId) {
+            const gId = dragOverTabId.replace('group:', '');
+            setNormalTabs((prev) => prev.map((t) => (t.id === dragTabId ? { ...t, groupId: gId } : t)));
+            showSnack('Added tab to group');
+          } else {
+            // Quick drag past/onto a group -> reorder near its first tab
+            const gId = dragOverTabId.replace('group:', '');
+            setNormalTabs((prev) => {
+              const fromIdx = prev.findIndex((t) => t.id === dragTabId);
+              const toIdx = prev.findIndex((t) => t.groupId === gId);
+              if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev;
+              const next = [...prev];
+              const [moved] = next.splice(fromIdx, 1);
+              next.splice(toIdx, 0, moved);
+              return next;
+            });
+          }
+        } else if (groupReadyTabId === dragOverTabId) {
+          // Held >= 1.2s over target tab -> create/add colored group!
           promptGroupForTabs(dragTabId, dragOverTabId);
+        } else {
+          // Quick drop -> smoothly reorder tab to the target position (Chrome-style!)
+          setNormalTabs((prev) => {
+            const fromIdx = prev.findIndex((t) => t.id === dragTabId);
+            const toIdx = prev.findIndex((t) => t.id === dragOverTabId);
+            if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev;
+            const next = [...prev];
+            const [moved] = next.splice(fromIdx, 1);
+            next.splice(toIdx, 0, moved);
+            return next;
+          });
         }
       }
       dragStartRef.current = null;
+      lastHoverTargetRef.current = null;
       setDragTabId(null);
       setDragOverTabId(null);
+      setGroupReadyTabId(null);
       setDragGhostPos(null);
       setTimeout(() => { didDragTabRef.current = false; }, 60);
     };
@@ -1428,7 +1482,7 @@ export default function ShinziSearch() {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [view, dragTabId, dragOverTabId, normalTabs, groups]);
+  }, [view, dragTabId, dragOverTabId, groupReadyTabId, normalTabs, groups]);
 
   const draggedTabObj = dragTabId ? normalTabs.find((t) => t.id === dragTabId) : null;
   const activeGroupObj = expandedGroupId ? groups.find((g) => g.id === expandedGroupId) : null;
@@ -2407,15 +2461,32 @@ export default function ShinziSearch() {
             </div>
           )}
 
-          <div className="shs-tabs-search-input">
+          <div
+            className="shs-tabs-search-input"
+            onClick={() => {
+              setShowTabSearchOverlay(true);
+              setTimeout(() => tabSearchOverlayInputRef.current?.focus(), 60);
+            }}
+          >
             <Search size={18} color="#9ca3af" />
             <input
               placeholder="Search your tabs"
               value={tabSearch}
-              onChange={(e) => setTabSearch(e.target.value)}
+              readOnly
+              onFocus={() => {
+                setShowTabSearchOverlay(true);
+                setTimeout(() => tabSearchOverlayInputRef.current?.focus(), 60);
+              }}
             />
             {tabSearch && (
-              <button type="button" className="shs-icon-btn" onClick={() => setTabSearch('')}>
+              <button
+                type="button"
+                className="shs-icon-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setTabSearch('');
+                }}
+              >
                 <X size={16} />
               </button>
             )}
@@ -2535,7 +2606,7 @@ export default function ShinziSearch() {
                           data-tab-id={`group:${group.id}`}
                           className={`shs-tab-card group-grid-card ${
                             dragOverTabId === `group:${group.id}` ? 'drag-over' : ''
-                          }`}
+                          } ${groupReadyTabId === `group:${group.id}` ? 'group-ready' : ''}`}
                           style={{ background: group.color }}
                           onClick={() => {
                             if (didDragTabRef.current) return;
@@ -2581,7 +2652,9 @@ export default function ShinziSearch() {
                         data-tab-id={tab.id}
                         className={`shs-tab-card ${isActive ? 'active' : ''} ${
                           dragTabId === tab.id ? 'dragging' : ''
-                        } ${dragOverTabId === tab.id ? 'drag-over' : ''}`}
+                        } ${dragOverTabId === tab.id ? 'drag-over' : ''} ${
+                          groupReadyTabId === tab.id ? 'group-ready' : ''
+                        }`}
                         onPointerDown={(e) => handleTabPointerDown(e, tab)}
                         onClick={() => {
                           if (didDragTabRef.current) return;
@@ -3604,6 +3677,146 @@ export default function ShinziSearch() {
           </div>
         </div>
       )}
+
+      {/* ========== CHROME-STYLE "SEARCH YOUR TABS" OVERLAY ========== */}
+      {showTabSearchOverlay && (() => {
+        const q = tabSearch.trim().toLowerCase();
+        const openMatches = normalTabs
+          .filter((t) => t.mode !== 'home' || t.url || t.query)
+          .filter(
+            (t) =>
+              !q ||
+              (t.title || '').toLowerCase().includes(q) ||
+              (t.url || '').toLowerCase().includes(q) ||
+              (t.query || '').toLowerCase().includes(q)
+          )
+          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+        const seenUrls = new Set(openMatches.map((t) => (t.url || '').toLowerCase()).filter(Boolean));
+        const histMatches = q
+          ? history
+              .filter((h) => h.url && !seenUrls.has(h.url.toLowerCase()))
+              .filter(
+                (h) =>
+                  (h.title || '').toLowerCase().includes(q) ||
+                  (h.url || '').toLowerCase().includes(q) ||
+                  (h.query || '').toLowerCase().includes(q)
+              )
+              .slice(0, 12)
+          : [];
+
+        const displayUrl = (u?: string) => (u || '').replace(/^https?:\/\/(www\.)?/i, '');
+
+        return (
+          <div className="shs-tab-search-overlay">
+            <div className="shs-tab-search-overlay-top">
+              <button
+                type="button"
+                className="shs-icon-btn"
+                onClick={() => setShowTabSearchOverlay(false)}
+                aria-label="Back"
+              >
+                <ArrowLeft size={20} />
+              </button>
+              <input
+                ref={tabSearchOverlayInputRef}
+                autoFocus
+                placeholder="Search your tabs"
+                value={tabSearch}
+                onChange={(e) => setTabSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && tabSearch.trim()) {
+                    const query = tabSearch.trim();
+                    setShowTabSearchOverlay(false);
+                    setTabSearch('');
+                    executeQueryOrUrl(query, 'all');
+                  }
+                }}
+              />
+              {tabSearch && (
+                <button
+                  type="button"
+                  className="shs-icon-btn"
+                  onClick={() => setTabSearch('')}
+                  aria-label="Clear"
+                >
+                  <X size={18} />
+                </button>
+              )}
+            </div>
+
+            <div className="shs-tab-search-section-label">
+              {q ? 'Matching tabs & history' : 'Last open tabs'}
+            </div>
+
+            <div className="shs-tab-search-list">
+              {openMatches.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className="shs-tab-search-row"
+                  onClick={() => {
+                    setShowTabSearchOverlay(false);
+                    openExistingTab(tab);
+                  }}
+                >
+                  <img src={tab.favicon || (tab.url ? getFaviconForUrl(tab.url) : '/shinzi-mark.png')} alt="" />
+                  <div className="shs-tab-search-row-text">
+                    <span className="shs-tab-search-row-title">
+                      {tab.title || tab.query || (tab.url ? getDomainLabel(tab.url) : 'New tab')}
+                    </span>
+                    {tab.url && (
+                      <span className="shs-tab-search-row-url">{displayUrl(tab.url)}</span>
+                    )}
+                  </div>
+                </button>
+              ))}
+
+              {histMatches.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  className="shs-tab-search-row"
+                  onClick={() => {
+                    setShowTabSearchOverlay(false);
+                    setTabSearch('');
+                    executeQueryOrUrl(h.url || h.query || '', 'all');
+                  }}
+                >
+                  <img src={h.favicon || (h.url ? getFaviconForUrl(h.url) : '/shinzi-mark.png')} alt="" />
+                  <div className="shs-tab-search-row-text">
+                    <span className="shs-tab-search-row-title">
+                      {h.title || h.query || getDomainLabel(h.url || '')}
+                    </span>
+                    {h.url && (
+                      <span className="shs-tab-search-row-url">{displayUrl(h.url)}</span>
+                    )}
+                  </div>
+                </button>
+              ))}
+
+              {/* If user typed something they never opened (e.g. "vercel"): search icon + only the text, no URL */}
+              {q && openMatches.length === 0 && histMatches.length === 0 && (
+                <button
+                  type="button"
+                  className="shs-tab-search-row"
+                  onClick={() => {
+                    const query = tabSearch.trim();
+                    setShowTabSearchOverlay(false);
+                    setTabSearch('');
+                    executeQueryOrUrl(query, 'all');
+                  }}
+                >
+                  <Search size={20} color="#9ca3af" style={{ flexShrink: 0 }} />
+                  <div className="shs-tab-search-row-text">
+                    <span className="shs-tab-search-row-title">{tabSearch.trim()}</span>
+                  </div>
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ========== SNACKBAR ========== */}
       {snackbar && (

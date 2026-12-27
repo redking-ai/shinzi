@@ -402,11 +402,17 @@ public class MainActivity extends BridgeActivity {
         }
 
         try {
+            getWindow().getDecorView().setBackgroundColor(android.graphics.Color.parseColor("#0e0f11"));
+        } catch (Exception ignored) {}
+
+        try {
             WebView webView = getBridge().getWebView();
             if (webView != null) {
                 webView.onResume();
                 webView.resumeTimers();
+                webView.invalidate();
                 webView.postInvalidate();
+                webView.requestLayout();
             }
         } catch (Exception ignored) {}
     }

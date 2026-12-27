@@ -662,6 +662,10 @@ public class ShinziBrowserActivity extends Activity {
         urlPill.addView(urlTextView);
 
         urlPill.setOnClickListener(v -> showUrlEditorDialog());
+        urlPill.setOnLongClickListener(v -> {
+            showAddressBarHoldMenu(urlPill);
+            return true;
+        });
         topBar.addView(urlPill);
 
         ImageButton shareBtn = makeIconBtn(R.drawable.ic_br_share, 40);
@@ -981,6 +985,56 @@ public class ShinziBrowserActivity extends Activity {
         tv.setPadding(dp(18), dp(12), dp(18), dp(12));
         tv.setOnClickListener(v -> action.run());
         return tv;
+    }
+
+    private void showAddressBarHoldMenu(View anchor) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.parseColor("#242529"));
+        cardBg.setCornerRadius(dp(18));
+        cardBg.setStroke(dp(1), Color.parseColor("#26FFFFFF"));
+        card.setBackground(cardBg);
+        card.setPadding(0, dp(6), 0, dp(6));
+
+        PopupWindow popup = new PopupWindow(card, dp(220), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setElevation(dp(18));
+
+        card.addView(makeMenuItem("Copy address link", () -> {
+            popup.dismiss();
+            getLiveUrl();
+            copyCurrentUrl();
+        }));
+
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.parseColor("#18FFFFFF"));
+        divider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        card.addView(divider);
+
+        card.addView(makeMenuItem("Share", () -> {
+            popup.dismiss();
+            getLiveUrl();
+            openNativeShare();
+        }));
+
+        popup.showAsDropDown(anchor, 0, dp(6));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        try {
+            getWindow().getDecorView().setBackgroundColor(Color.parseColor("#141517"));
+        } catch (Exception ignored) {}
+        if (webView != null) {
+            try {
+                webView.onResume();
+                webView.resumeTimers();
+                webView.postInvalidate();
+                webView.requestLayout();
+            } catch (Exception ignored) {}
+        }
     }
 
     @Override
