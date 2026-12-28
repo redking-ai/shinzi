@@ -43,6 +43,15 @@
   z-index: 0;
 }
 
+.shs-home-scrim.hide-scrim {
+  background: linear-gradient(
+    180deg,
+    rgba(6, 7, 10, 0.56) 0%,
+    rgba(6, 7, 10, 0.62) 45%,
+    rgba(6, 7, 10, 0.88) 100%
+  );
+}
+
 .shs-home-inner {
   position: relative;
   z-index: 1;
@@ -1265,6 +1274,11 @@
   align-content: start;
 }
 
+.shs-tabs-grid.is-dragging {
+  overflow: hidden;
+  touch-action: none;
+}
+
 .shs-tab-card {
   position: relative;
   border-radius: 18px;
@@ -1274,9 +1288,17 @@
   display: flex;
   flex-direction: column;
   height: 210px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   cursor: pointer;
   touch-action: pan-y;
-  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  transition: transform 0.16s ease, opacity 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.shs-tab-card.dragging {
+  opacity: 0.25;
+  transform: scale(0.95);
 }
 
 .shs-tab-card.active {

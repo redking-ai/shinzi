@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
+import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { auth, db } from '../firebaseConfig';
 import { pickNextWallpaper } from '../HubHome';
@@ -314,45 +315,64 @@ export default function ShinziSearch() {
   }, [bookmarks]);
 
   // Cloud backup/restore via Firestore (users/{uid}/sync/browser) — never syncs private Hide tabs
+  const cloudUidRef = useRef<string | null>(null);
   const cloudHydratedRef = useRef(false);
   const cloudSaveTimerRef = useRef<any>(null);
 
   useEffect(() => {
-    const uid = auth.currentUser?.uid;
-    if (!uid || cloudHydratedRef.current) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const snap = await getDoc(doc(db, 'users', uid, 'sync', 'browser'));
-        if (cancelled) return;
-        if (snap.exists()) {
-          const data: any = snap.data() || {};
-          if (Array.isArray(data.tabs) && data.tabs.length > 0 && normalTabs.length <= 1 && !normalTabs[0]?.url && !normalTabs[0]?.query) {
-            setNormalTabs(data.tabs);
-            setActiveNormalTabId(data.tabs[0].id);
+    const unsub = onAuthStateChanged(auth, (user) => {
+      const uid = user?.uid || null;
+      if (uid === cloudUidRef.current) return;
+      cloudUidRef.current = uid;
+      cloudHydratedRef.current = false;
+      if (!uid) return;
+
+      (async () => {
+        try {
+          const snap = await getDoc(doc(db, 'users', uid, 'sync', 'browser'));
+          if (cloudUidRef.current !== uid) return;
+          if (snap.exists()) {
+            const data: any = snap.data() || {};
+            if (Array.isArray(data.tabs) && data.tabs.length > 0) {
+              setNormalTabs((prev) => {
+                const isOnlyEmpty = prev.length <= 1 && !prev[0]?.url && !prev[0]?.query;
+                if (isOnlyEmpty) {
+                  setActiveNormalTabId(data.tabs[0].id);
+                  return data.tabs;
+                }
+                const seen = new Set(prev.map((t) => t.id));
+                return [...prev, ...data.tabs.filter((t: SearchTab) => t?.id && !seen.has(t.id))].slice(0, 40);
+              });
+            }
+            if (Array.isArray(data.groups) && data.groups.length > 0) {
+              setGroups((prev) => (prev.length === 0 ? data.groups : prev));
+            }
+            if (Array.isArray(data.history) && data.history.length > 0) {
+              setHistory((prev) => {
+                const seen = new Set(prev.map((h) => h.url || h.query || h.id));
+                return [...prev, ...data.history.filter((h: SearchHistoryEntry) => !seen.has(h.url || h.query || h.id))].slice(0, 120);
+              });
+            }
+            if (Array.isArray(data.bookmarks) && data.bookmarks.length > 0) {
+              setBookmarks((prev) => {
+                const seen = new Set(prev.map((b) => b.url));
+                return [...prev, ...data.bookmarks.filter((b: SearchBookmark) => b?.url && !seen.has(b.url))].slice(0, 150);
+              });
+            }
+            if (Array.isArray(data.aiThreads) && data.aiThreads.length > 0) {
+              setAiThreads((prev) => (prev.length === 0 ? data.aiThreads.slice(0, 40) : prev));
+            }
           }
-          if (Array.isArray(data.groups) && data.groups.length > 0 && groups.length === 0) {
-            setGroups(data.groups);
-          }
-          if (Array.isArray(data.history) && data.history.length > 0 && history.length === 0) {
-            setHistory(data.history.slice(0, 120));
-          }
-          if (Array.isArray(data.bookmarks) && data.bookmarks.length > 0 && bookmarks.length === 0) {
-            setBookmarks(data.bookmarks.slice(0, 150));
-          }
-          if (Array.isArray(data.aiThreads) && data.aiThreads.length > 0 && aiThreads.length === 0) {
-            setAiThreads(data.aiThreads.slice(0, 40));
-          }
+        } catch {} finally {
+          if (cloudUidRef.current === uid) cloudHydratedRef.current = true;
         }
-      } catch {} finally {
-        cloudHydratedRef.current = true;
-      }
-    })();
-    return () => { cancelled = true; };
+      })();
+    });
+    return () => unsub();
   }, []);
 
   useEffect(() => {
-    const uid = auth.currentUser?.uid;
+    const uid = cloudUidRef.current || auth.currentUser?.uid;
     if (!uid || !cloudHydratedRef.current) return;
     if (cloudSaveTimerRef.current) clearTimeout(cloudSaveTimerRef.current);
     cloudSaveTimerRef.current = setTimeout(() => {
@@ -373,7 +393,7 @@ export default function ShinziSearch() {
         },
         { merge: true }
       ).catch(() => {});
-    }, 2000);
+    }, 1500);
     return () => {
       if (cloudSaveTimerRef.current) clearTimeout(cloudSaveTimerRef.current);
     };
@@ -1408,19 +1428,46 @@ export default function ShinziSearch() {
         const targetId = rawTarget && rawTarget !== dragTabId ? rawTarget : null;
         setDragOverTabId(targetId);
 
-        if (targetId !== lastHoverTargetRef.current) {
+        // Check if finger is in the CENTER zone (inner 50%) vs EDGE zone (reorder immediately!)
+        let isCenterZone = false;
+        if (card && targetId) {
+          const r = card.getBoundingClientRect();
+          const relX = (e.clientX - r.left) / Math.max(1, r.width);
+          const relY = (e.clientY - r.top) / Math.max(1, r.height);
+          isCenterZone = relX > 0.25 && relX < 0.75 && relY > 0.2 && relY < 0.8;
+        }
+
+        if (!targetId || !isCenterZone) {
+          // Outer edge or moved away -> cancel group timer immediately!
+          setGroupReadyTabId(null);
+          if (groupHoverTimerRef.current) {
+            clearTimeout(groupHoverTimerRef.current);
+            groupHoverTimerRef.current = null;
+          }
+          if (targetId && !targetId.startsWith('group:') && targetId !== lastHoverTargetRef.current) {
+            // Instant live reorder so the tab slides right where the user puts it!
+            setNormalTabs((prev) => {
+              const fromIdx = prev.findIndex((t) => t.id === dragTabId);
+              const toIdx = prev.findIndex((t) => t.id === targetId);
+              if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev;
+              const next = [...prev];
+              const [moved] = next.splice(fromIdx, 1);
+              next.splice(toIdx, 0, moved);
+              return next;
+            });
+          }
+          lastHoverTargetRef.current = targetId;
+        } else if (targetId !== lastHoverTargetRef.current) {
           lastHoverTargetRef.current = targetId;
           setGroupReadyTabId(null);
           if (groupHoverTimerRef.current) {
             clearTimeout(groupHoverTimerRef.current);
             groupHoverTimerRef.current = null;
           }
-          if (targetId) {
-            // Wait 1.2s hovering over another tab before switching from Reorder -> Group mode!
-            groupHoverTimerRef.current = setTimeout(() => {
-              setGroupReadyTabId(targetId);
-            }, 1200);
-          }
+          // Hold dead-center for 1.5s to switch into Group mode!
+          groupHoverTimerRef.current = setTimeout(() => {
+            setGroupReadyTabId(targetId);
+          }, 1500);
         }
       }
     };
@@ -1512,9 +1559,9 @@ export default function ShinziSearch() {
       {view === 'home' && (
         <div
           className="shs-home"
-          style={isHideMode ? undefined : { backgroundImage: `url(${wallpaperUrl})` }}
+          style={{ backgroundImage: `url(${wallpaperUrl})` }}
         >
-          {!isHideMode && <div className="shs-home-scrim" />}
+          <div className={`shs-home-scrim ${isHideMode ? 'hide-scrim' : ''}`} />
           {/* AI Conversations Hamburger Button (ONLY on Home & AI Mode!) */}
           <button
             type="button"
@@ -2561,7 +2608,7 @@ export default function ShinziSearch() {
               </button>
             </div>
           ) : (
-            <div className="shs-tabs-grid">
+            <div className={`shs-tabs-grid ${dragTabId ? 'is-dragging' : ''}`}>
               {tabSection === 'hide'
                 ? filteredHideTabs.map((tab) => {
                     const isActive = tab.id === activeTabId && isHideMode;

@@ -6235,6 +6235,7 @@ const handleSearchMessage = async (target: Rec) => {
 
             const otherId = otherMemberId(item);
             const otherProfile = userLiveProfiles[otherId] || (item.memberProfiles?.[otherId]);
+            const otherPersona = item.type !== 'group' && uid ? otherProfile?.userProfiles?.[uid] : null;
             const otherStatus = item.type === 'group' ? undefined : getUserEffectiveStatus(otherProfile, userLivePresence[otherId]);
 
             return (
@@ -6250,12 +6251,12 @@ const handleSearchMessage = async (target: Rec) => {
                   photoURL={
                     item.type === 'group'
                       ? item.photoURL
-                      : (userLiveAvatars[otherId] || otherProfile?.photoURL)
+                      : (otherPersona?.photoURL || userLiveAvatars[otherId] || otherProfile?.photoURL)
                   }
                   profileAssetId={
                     item.type === 'group'
                       ? undefined
-                      : otherProfile?.profileAssetId
+                      : (otherPersona?.profileAssetId || otherProfile?.profileAssetId)
                   }
                   group={item.type === 'group'}
                   size="md"
@@ -6267,7 +6268,10 @@ const handleSearchMessage = async (target: Rec) => {
                     <span className={unread ? 'shc-conv-name shc-unread' : 'shc-conv-name'}>
                       {item.type === 'group'
                         ? name
-                        : renderStyledDisplayName(cleanRawText(name), otherProfile?.displayNameStyle)}
+                        : renderStyledDisplayName(
+                            cleanRawText(name),
+                            otherPersona?.displayNameStyle || otherProfile?.displayNameStyle
+                          )}
                     </span>
                     <span className="shc-conv-time">{formatTime(item.lastMessageAt)}</span>
                   </span>
@@ -6467,8 +6471,22 @@ const handleSearchMessage = async (target: Rec) => {
   const renderSearch = () => {
     const isSearching = Boolean(userQuery.trim());
 
+    // Always merge live Firestore user profile + per-user persona over stale friend doc snapshots!
+    const mergedFriends = friends.map((f) => {
+      const live = userLiveProfiles[f.id] || userLiveProfiles[f.uid];
+      const persona = uid ? live?.userProfiles?.[uid] : null;
+      return {
+        ...f,
+        displayName: persona?.nickname || live?.displayName || f.displayName || live?.username || f.username || 'User',
+        username: live?.username || f.username || f.handle || '',
+        photoURL: persona?.photoURL || live?.photoURL || userLiveAvatars[f.id] || f.photoURL,
+        profileAssetId: persona?.profileAssetId || live?.profileAssetId || f.profileAssetId,
+        displayNameStyle: persona?.displayNameStyle || live?.displayNameStyle || f.displayNameStyle,
+      };
+    });
+
     // Sort and group friends alphabetically for default view
-    const sortedFriends = [...friends].sort((a, b) => {
+    const sortedFriends = [...mergedFriends].sort((a, b) => {
       const nameA = (a.displayName || a.username || '').toLowerCase();
       const nameB = (b.displayName || b.username || '').toLowerCase();
       return nameA.localeCompare(nameB);
